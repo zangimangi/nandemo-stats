@@ -27,7 +27,7 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 #sidebar{
   position:fixed; left:0; top:0; bottom:0; z-index:60;
   width:56px; background:var(--surface); border-right:1px solid var(--line);
-  display:flex; flex-direction:column; padding:10px 0 calc(18px + env(safe-area-inset-bottom, 0px));
+  display:flex; flex-direction:column; padding:calc(24px + env(safe-area-inset-top, 0px)) 0 calc(18px + env(safe-area-inset-bottom, 0px));
   transition:width .3s ease; overflow:hidden;
 }
 #sidebar.expanded{width:208px; box-shadow:8px 0 24px rgba(0,0,0,.35);}
@@ -53,7 +53,7 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 #header{
   position:sticky; top:0; z-index:40; width:100%;
   background:var(--header-bg); border-bottom:1px solid var(--line);
-  padding:10px 14px;
+  padding:calc(20px + env(safe-area-inset-top, 0px)) 14px 14px;
 }
 #header .hrow{display:flex; align-items:center; gap:10px;}
 #header h1{font-size:19px; margin:0; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
@@ -77,14 +77,17 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 #range-body .unit-row label{flex:none; white-space:nowrap;}
 #range-body .unit-btns{display:flex; gap:4px; flex:1; min-width:0;}
 #range-body .unit-btns .chip{flex:1; min-width:0; padding:7px 2px; text-align:center; white-space:nowrap;}
-/* start/end rows share one 3-column grid so both inputs get exactly the
-   same width and height (the end row's third column holds 解除, the start
-   row holds an empty spacer of the same column) */
-#range-body .range-row{display:grid; grid-template-columns:auto 1fr 68px; align-items:center;}
+/* start/end rows are flex rows: label (fixed) + input (flex:1, min-width:0
+   so the iOS datetime-local input actually shrinks instead of overflowing
+   its track and sliding under the button) + a fixed 68px third slot. The
+   start row holds an empty spacer in that slot and the end row holds the
+   解除 chip, so both inputs get exactly the same width and right edge and
+   the chip sits independently at the right, never on top of the input. */
+#range-body .range-row{display:flex; flex-wrap:nowrap; align-items:center; gap:8px;}
 #range-body .range-row label{flex:none;}
-#range-body .range-row input{width:100%; min-width:0;}
-#range-body .clear-chip{width:100%; margin-left:0; flex:none; padding-left:2px; padding-right:2px;}
-#range-body .range-spacer{display:block; width:100%;}
+#range-body .range-row input{flex:1 1 auto; width:auto; min-width:0; max-width:100%;}
+#range-body .clear-chip{flex:0 0 68px; width:68px; margin-left:0; padding-left:2px; padding-right:2px;}
+#range-body .range-spacer{display:block; flex:0 0 68px; width:68px;}
 .chip{border:1px solid var(--line); border-radius:999px; padding:7px 14px; min-height:38px; background:var(--surface2); display:inline-flex; align-items:center; justify-content:center; gap:6px;}
 .chip svg{flex:none;}
 .chip.on{background:var(--accent); border-color:var(--accent); color:#fff;}

@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.18 */
+/* なんでも統計 静的版 v1.19 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.18';
+const APP_VERSION = 'v1.19';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -25,6 +25,11 @@ let state = loadState();
 let view = 'dashboard'; /* dashboard | list | favorites | help | settings | notifications */
 let listSearch = ''; /* dashboard list filter (UI state only, never saved) */
 let editMode = false;
+/* v1.19: ids of thresholds added during this edit session. While one of
+   these is being edited, its baseline (below) is refreshed on every edit so
+   no notification fires from the edit screen; the set is cleared when the
+   edit session ends. */
+const freshThr = new Set();
 let rangeOpen = false;
 let sidebarOpen = false;
 let deferredInstall = null;
@@ -371,6 +376,16 @@ function exprText(panel, thr) {
   return String(thr.formula || '') + periodSuffix(thr);
 }
 function fmtDateTime(d) { return d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+/* v1.19: baseline a newly added threshold. If it is already exceeded at
+   creation time, record the current period key in thr.baseKey so the
+   pre-existing exceedance never notifies. Later exceedances (a new period
+   key, or falling below and exceeding again in a later period) notify as
+   usual. Thresholds created before v1.19 have no baseKey and are
+   unaffected. */
+function baselineThreshold(dash, panel, thr) {
+  const r = evalThreshold(dash, panel, thr);
+  thr.baseKey = (r && r.exceeded) ? r.periodKey : null;
+}
 function checkNotifications() {
   let changed = false;
   for (const dash of state.dashboards) {
@@ -380,6 +395,7 @@ function checkNotifications() {
         const r = evalThreshold(dash, panel, thr);
         if (!r || !r.exceeded) continue;
         const key = thr.id + '|' + r.periodKey;
+        if (thr.baseKey && thr.baseKey === r.periodKey) continue;
         if (state.notifications.some(n => n.key === key)) continue;
         state.notifications.unshift({
           id: uid(), key, at: new Date().toISOString(),
@@ -1320,10 +1336,10 @@ document.addEventListener('click', e => {
   const dash = curDash();
   switch (act) {
     case 'menu': sidebarOpen = !sidebarOpen; renderSidebar(); break;
-    case 'go-list': view = 'list'; editMode = false; sidebarOpen = false; render(); break;
+    case 'go-list': view = 'list'; editMode = false; freshThr.clear(); sidebarOpen = false; render(); break;
     case 'go-fav': view = 'favorites'; editMode = false; sidebarOpen = false; render(); break;
     case 'go-help': view = 'help'; editMode = false; sidebarOpen = false; render(); break;
-    case 'go-notif': view = 'notifications'; editMode = false; sidebarOpen = false; state.notifications.forEach(n => n.read = true); save(); render(); break;
+    case 'go-notif': view = 'notifications'; editMode = false; freshThr.clear(); sidebarOpen = false; state.notifications.forEach(n => n.read = true); save(); render(); break;
     case 'open-notif': {
       const n = state.notifications.find(x => x.id === id);
       if (!n) break;
@@ -1340,14 +1356,14 @@ document.addEventListener('click', e => {
       break;
     }
     case 'go-settings': view = 'settings'; editMode = false; sidebarOpen = false; render(); break;
-    case 'toggle-edit': editMode = !editMode; render(); break;
+    case 'toggle-edit': editMode = !editMode; if (!editMode) freshThr.clear(); render(); break;
     case 'toggle-series': uiOpen.series.has(id) ? uiOpen.series.delete(id) : uiOpen.series.add(id); render(); break;
     case 'toggle-thr': uiOpen.thr.has(id) ? uiOpen.thr.delete(id) : uiOpen.thr.add(id); render(); break;
     case 'toggle-range': rangeOpen = !rangeOpen; renderHeader(); break;
     case 'set-unit': dash.unit = el.dataset.v; touch(dash); save(); render(); break;
     case 'set-preset': dash.preset = el.dataset.v; dash.rangeStart = ''; dash.rangeEnd = ''; touch(dash); save(); render(); break;
     case 'clear-range': dash.rangeStart = ''; dash.rangeEnd = ''; dash.preset = 'all'; touch(dash); save(); render(); break;
-    case 'open-dash': state.currentId = id; view = 'dashboard'; editMode = false; save(); render(); break;
+    case 'open-dash': state.currentId = id; view = 'dashboard'; editMode = false; freshThr.clear(); save(); render(); break;
     case 'fav': { const d = state.dashboards.find(d => d.id === id); if (d) { d.favorite = !d.favorite; save(); render(); } break; }
     case 'rename-dash': {
       const row = el.closest('.list-row'); const d = state.dashboards.find(d => d.id === id);
@@ -1371,7 +1387,7 @@ document.addEventListener('click', e => {
     case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.tag = nextTag(f.panel); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); touch(f.dash); save(); render(); } break; }
     case 'del-series': { const f = findSeries(id); if (f) confirmModal('メトリクス「' + f.series.name + '」を削除しますか？', '削除する', () => { f.panel.series = f.panel.series.filter(s => s.id !== id); touch(f.dash); save(); render(); }); break; }
     case 'del-point': { const f = findSeries(el.dataset.sid); if (f) { f.series.points = f.series.points.filter(p => p.id !== id); touch(f.dash); save(); checkNotifications(); render(); } break; }
-    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { const t = newThreshold(f.panel); f.panel.thresholds.push(t); uiOpen.thr.add(t.id); touch(f.dash); save(); render(); } break; }
+    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { const t = newThreshold(f.panel); f.panel.thresholds.push(t); baselineThreshold(f.dash, f.panel, t); freshThr.add(t.id); uiOpen.thr.add(t.id); touch(f.dash); save(); render(); } break; }
     case 'del-thr': { const f = thrOwner(id); if (f) confirmModal('閾値「' + f.thr.name + '」を削除しますか？', '削除する', () => { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); touch(f.dash); save(); render(); }); break; }
     case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } else { installGuide(); } break;
     case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
@@ -1413,6 +1429,10 @@ document.addEventListener('change', e => {
     const k = el.dataset.tfield;
     if (k === 'days') f.thr[k] = num(el.value);
     else f.thr[k] = el.value;
+    /* a threshold added in this edit session stays baselined while it is
+       being edited, so changing its formula/period on the edit screen does
+       not fire a notification for an already-exceeded state */
+    if (freshThr.has(f.thr.id)) baselineThreshold(f.dash, f.panel, f.thr);
     touch(f.dash);
     save(); checkNotifications(); render(); return;
   }
