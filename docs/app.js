@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.4 */
+/* なんでも統計 静的版 v1.5 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.4';
+const APP_VERSION = 'v1.5';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -81,11 +81,10 @@ function rangeOf(dash) {
   const e = dash.rangeEnd ? pdate(dash.rangeEnd) : null;
   if (s || e) return { start: s, end: e };
   if (dash.preset === '7' || dash.preset === '30') {
-    let maxT = null;
-    for (const p of dash.panels) for (const sr of p.series) for (const pt of sr.points) { const d = pdate(pt.at); if (d && (maxT === null || d > maxT)) maxT = d; }
-    if (!maxT) return { start: null, end: null };
+    /* presets are anchored to now: right edge = current time, left edge = 7/30 days before */
     const days = Number(dash.preset);
-    return { start: new Date(maxT.getTime() - (days - 1) * 86400000), end: null };
+    const now = new Date();
+    return { start: new Date(now.getTime() - days * 86400000), end: now };
   }
   return { start: null, end: null };
 }
