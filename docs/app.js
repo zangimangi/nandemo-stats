@@ -826,7 +826,7 @@ function renderHeader() {
   else if (view === 'notifications') title = '通知';
   else if (dash) title = dash.name;
   let h = '<div class="hrow"><h1>' + esc(title) + '</h1>';
-  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? ICONS.x + '閉じる' : ICONS.pencil16 + '編集') + '</button>';
+  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? ICONS.check + '保存' : ICONS.pencil16 + '編集') + '</button>';
   h += '</div>';
   if (view === 'dashboard' && dash) {
     h += '<div id="range-tab" class="' + (rangeOpen ? 'open' : '') + '">' +
