@@ -170,6 +170,9 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .overlay.center{align-items:center;}
 .sheet h3,.modal h3{margin:0; font-size:17px;}
 .sheet label,.modal label{display:flex; flex-direction:column; gap:4px; font-size:14px; color:var(--muted);}
+.steps{display:flex; flex-direction:column; gap:12px;}
+.step{display:flex; align-items:center; gap:10px; font-size:16px;}
+.snum{flex:none; width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; font-size:14px; display:flex; align-items:center; justify-content:center;}
 .sheet .row,.modal .row{display:flex; gap:8px;}
 .sheet .row > *, .modal .row > *{flex:1;}
 .btn{border:1px solid var(--line); background:var(--surface2); border-radius:10px; padding:12px; min-height:48px; font-size:16px;}

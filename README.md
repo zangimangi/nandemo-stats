@@ -5,9 +5,9 @@ Muse上のSpace「なんでも統計」の現行仕様を、静的ブラウザ�
 
 - 公開用フォルダ: `docs/`（GitHub Pages の /docs 公開想定）
 - データ保存: ブラウザの localStorage（キー `nandemo-stats-v1`、単一JSON）
-- バージョン: v1.0
+- バージョン: v1.1
 
 ## 構成
 
 - `docs/index.html` / `docs/style.css` / `docs/app.js`（ビルド不要、外部依存なし、グラフは自前SVG描画）
-- `docs/manifest.json` / `docs/icon.svg`（アイコンはSVG。PNGアイコンは未配置）
+- `docs/manifest.json` / `docs/icon.svg` / `docs/icon-180.png`（apple-touch-icon）/ `docs/icon-192.png` / `docs/icon-512.png`（manifest用）

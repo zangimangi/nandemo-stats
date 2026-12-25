@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.0 */
+/* なんでも統計 静的版 v1.1 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.0';
+const APP_VERSION = 'v1.1';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -509,7 +509,7 @@ function renderList() {
 }
 function renderSettings() {
   $main.innerHTML = '<div class="sect">' +
-    '<button class="big-btn" data-act="install">ホームに追加</button>' +
+    (isStandalone() ? '' : '<button class="big-btn" data-act="install">ホームに追加</button>') +
     '<div class="cap">テーマ変更</div>' +
     '<div class="theme-row">' +
     '<button class="chip' + (state.theme === 'system' ? ' on' : '') + '" data-act="theme" data-v="system">システム</button>' +
@@ -713,6 +713,18 @@ function applyTheme() {
 }
 mqDark.addEventListener && mqDark.addEventListener('change', applyTheme);
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
+function isStandalone() {
+  return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+}
+const SHARE_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;"><path d="M12 15V4"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg>';
+function installGuide() {
+  openSheet('<h3>ホームに追加</h3>' +
+    '<div class="steps">' +
+    '<div class="step"><span class="snum">1</span><span>共有ボタン ' + SHARE_ICON + ' をタップ</span></div>' +
+    '<div class="step"><span class="snum">2</span><span>「ホーム画面に追加」を選ぶ</span></div>' +
+    '</div>' +
+    '<button class="btn" data-act="close-overlay">閉じる</button>');
+}
 
 /* ---------------- events ---------------- */
 function move(arr, i, dir) { const j = i + dir; if (j < 0 || j >= arr.length) return; const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
@@ -760,7 +772,7 @@ document.addEventListener('click', e => {
     case 'del-thr': { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); save(); render(); break; }
     case 'add-term': { const f = thrOwner(el.dataset.tid); if (f && f.panel.series.length) { f.thr.terms.push({ seriesId: f.panel.series[0].id, coef: 1 }); save(); render(); } break; }
     case 'del-term': { const f = thrOwner(el.dataset.tid); if (f) { f.thr.terms.splice(Number(el.dataset.ti), 1); save(); render(); } break; }
-    case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } break;
+    case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } else { installGuide(); } break;
     case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
     case 'reload': location.reload(); break;
     case 'wipe': confirmModal('すべてのデータを削除しますか？', '削除する', () => { state.dashboards = []; state.notifications = []; state.currentId = null; editMode = false; save(); view = 'list'; render(); }); break;
