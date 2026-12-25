@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.8 */
+/* なんでも統計 静的版 v1.9 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.8';
+const APP_VERSION = 'v1.9';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -806,9 +806,10 @@ function thrEditHTML(panel, thr) {
   thr.terms.forEach((t, i) => {
     h += '<div class="term-row"><select data-termfield="seriesId" data-tid="' + thr.id + '" data-ti="' + i + '">' + optList(seriesOpts, t.seriesId) + '</select>' +
       '<span>×</span><input type="number" step="any" data-termfield="coef" data-tid="' + thr.id + '" data-ti="' + i + '" value="' + esc(t.coef) + '">' +
-      '<button class="tool-btn danger" data-act="del-term" data-tid="' + thr.id + '" data-ti="' + i + '">' + ICONS.x + '</button></div>';
+      '<button class="tool-btn danger" data-act="del-term" data-tid="' + thr.id + '" data-ti="' + i + '">' + ICONS.x + '</button>' +
+      (i === thr.terms.length - 1 ? '<button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>' : '') + '</div>';
   });
-  h += '<div class="row"><button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>' +
+  h += '<div class="row">' + (thr.terms.length ? '' : '<button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>') +
     '<select data-tfield="op" data-tid="' + thr.id + '">' + OPS.map(o => '<option' + (o === thr.op ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>' +
     '<input type="number" step="any" data-tfield="value" data-tid="' + thr.id + '" value="' + esc(thr.value) + '" style="width:96px;"></div>';
   h += '<div class="row"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +

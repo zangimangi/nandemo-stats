@@ -155,8 +155,8 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .thr-item{border:1px solid var(--line); border-radius:10px; padding:10px; margin-top:10px;}
 .thr-item .row{display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:6px;}
 .thr-item .row:first-child{margin-top:0;}
-.term-row{display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:6px;}
-.term-row select{max-width:150px;}
+.term-row{display:flex; gap:6px; align-items:center; flex-wrap:nowrap; margin-top:6px;}
+.term-row select{flex:1; min-width:0; max-width:150px;}
 .term-row input[type="number"]{width:76px;}
 
 /* ---------- list / settings / notifications ---------- */
