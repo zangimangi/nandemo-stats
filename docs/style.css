@@ -185,10 +185,16 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 /* ---------- list / settings / notifications ---------- */
 .list-row{display:flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:10px 12px;}
 .list-row .nm{flex:1; text-align:left; font-size:17px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:40px;}
-.list-row .pin.on{color:var(--accent);}
+.list-row .fav.on{color:var(--accent);}
+.list-row .fav.on svg polygon{fill:currentColor;}
+.search-row input{width:100%;}
+.rows-wrap{display:flex; flex-direction:column; gap:10px;}
+.empty-note{color:var(--muted); font-size:15px; padding:14px 4px;}
+.help-sec{background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px 14px;}
+.help-sec h3{margin:0 0 6px; font-size:16px;}
+.help-sec p{margin:0; color:var(--muted); font-size:14px; line-height:1.7;}
 .big-btn{width:100%; background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:15px; text-align:left; font-size:16px; min-height:52px; display:flex; align-items:center; gap:8px;}
 .big-btn svg{flex:none;}
-.list-row .pin.on svg path:first-of-type{fill:currentColor;}
 .sect{display:flex; flex-direction:column; gap:10px;}
 .sect .cap{color:var(--muted); font-size:14px; margin-top:6px;}
 .theme-row{display:flex; gap:8px;}

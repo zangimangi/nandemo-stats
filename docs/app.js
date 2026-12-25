@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.17 */
+/* なんでも統計 静的版 v1.18 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.17';
+const APP_VERSION = 'v1.18';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -22,7 +22,8 @@ function pad(n) { return String(n).padStart(2, '0'); }
 
 /* ---------------- state ---------------- */
 let state = loadState();
-let view = 'dashboard'; /* dashboard | list | settings | notifications */
+let view = 'dashboard'; /* dashboard | list | favorites | help | settings | notifications */
+let listSearch = ''; /* dashboard list filter (UI state only, never saved) */
 let editMode = false;
 let rangeOpen = false;
 let sidebarOpen = false;
@@ -37,6 +38,14 @@ function loadState() {
     if (!s || !Array.isArray(s.dashboards)) return emptyState();
     s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
     s.theme = s.theme || 'system';
+    for (const d of s.dashboards) {
+      /* v1.18: pin -> favorite migration; updatedAt drives the list order
+         (last updated first). Legacy dashboards get 0 so their relative
+         order is kept until they are actually edited. */
+      if (d.favorite === undefined) d.favorite = !!d.pinned;
+      delete d.pinned;
+      if (typeof d.updatedAt !== 'number' || !Number.isFinite(d.updatedAt)) d.updatedAt = 0;
+    }
     for (const d of s.dashboards) for (const p of (d.panels || [])) {
       /* give every metric a fixed tag (m1, m2, ...) in order; tags never
          change on reorder/delete afterwards */
@@ -53,11 +62,13 @@ function loadState() {
   } catch (e) { return emptyState(); }
 }
 function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
+/* mark a dashboard as updated now (list order is last-updated first) */
+function touch(d) { if (d) d.updatedAt = Date.now(); }
 
 function curDash() { return state.dashboards.find(d => d.id === state.currentId) || state.dashboards[0] || null; }
 function findPanel(pid) { for (const d of state.dashboards) { const p = d.panels.find(p => p.id === pid); if (p) return { dash: d, panel: p }; } return null; }
 function findSeries(sid) { for (const d of state.dashboards) for (const p of d.panels) { const s = p.series.find(s => s.id === sid); if (s) return { dash: d, panel: p, series: s }; } return null; }
-function newDashboard(name) { return { id: uid(), name: name || 'ダッシュボード', pinned: false, unit: 'day', preset: 'all', rangeStart: '', rangeEnd: '', panels: [] }; }
+function newDashboard(name) { return { id: uid(), name: name || 'ダッシュボード', favorite: false, updatedAt: Date.now(), unit: 'day', preset: 'all', rangeStart: '', rangeEnd: '', panels: [] }; }
 function newPanel(name, kind) { return { id: uid(), name: name || 'パネル', kind: kind || 'ts', colorSet: 0, notify: true, series: [], thresholds: [] }; }
 function newSeries(o) { return Object.assign({ id: uid(), name: 'メトリクス', chart: 'line', unit: '', agg: 'sum', cumulative: false, points: [] }, o || {}); }
 function newThreshold(panel) { const s0 = panel.series[0]; return { id: uid(), name: '閾値', formula: s0 && s0.tag ? s0.tag + ' > 0' : '', periodType: 'none', days: 7, agg: 'sum' }; }
@@ -775,7 +786,9 @@ const ICONS = {
   dash: lucide('<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>', 24),
   bell: lucide('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>', 24),
   gear: lucide('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>', 24),
-  pin: '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><line x1="12" y1="16" x2="12" y2="21" stroke="currentColor" stroke-width="2"/></svg>',
+  star: lucide('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26"/>', 20),
+  star24: lucide('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26"/>', 24),
+  help: lucide('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/>', 24),
   pencil: lucide('<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/>', 20),
   trash: lucide('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>', 20),
   chevUp: lucide('<path d="m18 15-6-6-6 6"/>', 16),
@@ -797,14 +810,18 @@ function renderSidebar() {
   $sidebar.innerHTML =
     '<button class="rail-btn" data-act="menu"><span class="ic">' + ICONS.menu + '</span><span class="lb">メニュー</span></button>' +
     '<button class="rail-btn' + (view === 'dashboard' || view === 'list' ? ' active' : '') + '" data-act="go-list"><span class="ic">' + ICONS.dash + '</span><span class="lb">ダッシュボード</span></button>' +
+    '<button class="rail-btn' + (view === 'favorites' ? ' active' : '') + '" data-act="go-fav"><span class="ic">' + ICONS.star24 + '</span><span class="lb">お気に入り</span></button>' +
     '<button class="rail-btn' + (view === 'notifications' ? ' active' : '') + '" data-act="go-notif"><span class="ic">' + ICONS.bell + '</span><span class="lb">通知</span>' + (unread ? '<span class="badge">' + unread + '</span>' : '') + '</button>' +
     '<div class="spacer"></div>' +
+    '<button class="rail-btn' + (view === 'help' ? ' active' : '') + '" data-act="go-help"><span class="ic">' + ICONS.help + '</span><span class="lb">ヘルプ</span></button>' +
     '<button class="rail-btn' + (view === 'settings' ? ' active' : '') + '" data-act="go-settings"><span class="ic">' + ICONS.gear + '</span><span class="lb">設定</span></button>';
 }
 function renderHeader() {
   const dash = curDash();
   let title = 'なんでも統計';
   if (view === 'list') title = 'ダッシュボード';
+  else if (view === 'favorites') title = 'お気に入り';
+  else if (view === 'help') title = 'ヘルプ';
   else if (view === 'settings') title = '設定';
   else if (view === 'notifications') title = '通知';
   else if (dash) title = dash.name;
@@ -834,6 +851,7 @@ function renderHeader() {
   const onRange = () => {
     dash.rangeStart = rs ? rs.value : '';
     dash.rangeEnd = re ? re.value : '';
+    touch(dash);
     save();
     const rv = $header.querySelector('#range-head .rv');
     if (rv) rv.textContent = rangeText(dash);
@@ -896,18 +914,45 @@ function renderDashboard() {
   if (editMode) { $main.innerHTML = dash.panels.map(p => panelEditHTML(dash, p)).join('') + '<button class="add-dashed" data-act="add-panel">' + ICONS.plus + ' パネルを追加</button>'; }
   else $main.innerHTML = dash.panels.map(p => panelViewHTML(dash, p)).join('');
 }
+/* dashboards sorted by last update (newest first); favorites are NOT
+   pinned to the top */
+function sortedDashboards() { return state.dashboards.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); }
+function dashRowHTML(d) {
+  return '<div class="list-row" data-dash="' + d.id + '">' +
+    '<button class="tool-btn fav' + (d.favorite ? ' on' : '') + '" data-act="fav" data-id="' + d.id + '" aria-label="お気に入り">' + ICONS.star + '</button>' +
+    '<button class="nm" data-act="open-dash" data-id="' + d.id + '">' + esc(d.name) + '</button>' +
+    '<button class="tool-btn" data-act="rename-dash" data-id="' + d.id + '">' + ICONS.pencil + '</button>' +
+    '<button class="tool-btn danger" data-act="del-dash" data-id="' + d.id + '">' + ICONS.trash + '</button></div>';
+}
+function dashRowsHTML(list, emptyMsg) {
+  if (!list.length) return '<div class="empty-note">' + esc(emptyMsg) + '</div>';
+  return list.map(dashRowHTML).join('');
+}
+function filteredDashboards() {
+  const q = listSearch.trim().toLowerCase();
+  const sorted = sortedDashboards();
+  return q ? sorted.filter(d => String(d.name || '').toLowerCase().includes(q)) : sorted;
+}
 function renderList() {
-  const sorted = state.dashboards.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-  let h = '<div class="sect">';
-  for (const d of sorted) {
-    h += '<div class="list-row" data-dash="' + d.id + '">' +
-      '<button class="tool-btn pin' + (d.pinned ? ' on' : '') + '" data-act="pin" data-id="' + d.id + '" aria-label="ピン留め">' + ICONS.pin + '</button>' +
-      '<button class="nm" data-act="open-dash" data-id="' + d.id + '">' + esc(d.name) + '</button>' +
-      '<button class="tool-btn" data-act="rename-dash" data-id="' + d.id + '">' + ICONS.pencil + '</button>' +
-      '<button class="tool-btn danger" data-act="del-dash" data-id="' + d.id + '">' + ICONS.trash + '</button></div>';
-  }
-  h += '<button class="add-dashed" data-act="add-dash">' + ICONS.plus + ' ダッシュボードを追加</button></div>';
+  let h = '<div class="sect">' +
+    '<div class="search-row"><input type="search" id="dash-search" placeholder="ダッシュボードを検索" value="' + esc(listSearch) + '" autocomplete="off"></div>' +
+    '<div id="dash-rows" class="rows-wrap">' + dashRowsHTML(filteredDashboards(), '該当するダッシュボードがありません') + '</div>' +
+    '<button class="add-dashed" data-act="add-dash">' + ICONS.plus + ' ダッシュボードを追加</button></div>';
   $main.innerHTML = h;
+}
+function renderFavorites() {
+  const favs = sortedDashboards().filter(d => d.favorite);
+  $main.innerHTML = '<div class="sect"><div class="rows-wrap">' +
+    dashRowsHTML(favs, 'お気に入りはまだありません') + '</div></div>';
+}
+function renderHelp() {
+  const sec = (t, p) => '<div class="help-sec"><h3>' + t + '</h3><p>' + p + '</p></div>';
+  $main.innerHTML = '<div class="sect">' +
+    sec('ダッシュボードを作る', 'サイドバーのダッシュボード一覧で「ダッシュボードを追加」を押します。名前の左の星でお気に入りに登録でき、サイドバーの星からお気に入りだけを開けます。一覧は最終更新順です。') +
+    sec('データを追加する', 'ダッシュボード右下の＋ボタンから、メトリクスを選んで日時と数値を入力します。カテゴリ型のメトリクスではカテゴリ名と数値を入力します。') +
+    sec('グラフを編集する', '右上の「編集」から、パネルの追加や、メトリクス名・グラフの種類・単位・集計方法（合算／平均／最大／件数）・累積・色を変更できます。集計単位と期間は画面上の「集計範囲」で切り替えます。') +
+    sec('閾値と通知', '編集画面のパネル下部で閾値を追加します。計算式はメトリクスのタグ（m1、m2…）を使い、例は「m1 &gt;= 3000」です。期間（過去N日／月ごと／年ごと）と期間内の集計方法も選べます。条件を満たすと通知が届き、サイドバーのベルの一覧から確認できます。通知は左スワイプで削除できます。') +
+    '</div>';
 }
 function renderSettings() {
   $main.innerHTML = '<div class="sect">' +
@@ -934,6 +979,8 @@ function renderNotifications() {
 }
 function renderMain() {
   if (view === 'list') renderList();
+  else if (view === 'favorites') renderFavorites();
+  else if (view === 'help') renderHelp();
   else if (view === 'settings') renderSettings();
   else if (view === 'notifications') renderNotifications();
   else renderDashboard();
@@ -1091,6 +1138,7 @@ function addPanelModal(dash) {
   document.getElementById('m-panel-ok').addEventListener('click', () => {
     const name = document.getElementById('m-panel-name').value.trim() || 'パネル';
     dash.panels.push(newPanel(name, document.getElementById('m-panel-kind').value));
+    touch(dash);
     save(); closeOverlays(); render();
   });
 }
@@ -1115,6 +1163,7 @@ function addSeriesModal(panel) {
     ns.tag = nextTag(panel);
     panel.series.push(ns);
     uiOpen.series.add(ns.id);
+    const owner = findPanel(panel.id); if (owner) touch(owner.dash);
     save(); closeOverlays(); render();
   });
 }
@@ -1140,6 +1189,7 @@ function addDataSheet(dash) {
     const val = document.getElementById('d-value').value;
     if (at === '' || val === '') return;
     f.series.points.push({ id: uid(), at, value: num(val) });
+    touch(f.dash);
     save(); checkNotifications(); closeOverlays(); render();
   });
 }
@@ -1271,6 +1321,8 @@ document.addEventListener('click', e => {
   switch (act) {
     case 'menu': sidebarOpen = !sidebarOpen; renderSidebar(); break;
     case 'go-list': view = 'list'; editMode = false; sidebarOpen = false; render(); break;
+    case 'go-fav': view = 'favorites'; editMode = false; sidebarOpen = false; render(); break;
+    case 'go-help': view = 'help'; editMode = false; sidebarOpen = false; render(); break;
     case 'go-notif': view = 'notifications'; editMode = false; sidebarOpen = false; state.notifications.forEach(n => n.read = true); save(); render(); break;
     case 'open-notif': {
       const n = state.notifications.find(x => x.id === id);
@@ -1292,17 +1344,17 @@ document.addEventListener('click', e => {
     case 'toggle-series': uiOpen.series.has(id) ? uiOpen.series.delete(id) : uiOpen.series.add(id); render(); break;
     case 'toggle-thr': uiOpen.thr.has(id) ? uiOpen.thr.delete(id) : uiOpen.thr.add(id); render(); break;
     case 'toggle-range': rangeOpen = !rangeOpen; renderHeader(); break;
-    case 'set-unit': dash.unit = el.dataset.v; save(); render(); break;
-    case 'set-preset': dash.preset = el.dataset.v; dash.rangeStart = ''; dash.rangeEnd = ''; save(); render(); break;
-    case 'clear-range': dash.rangeStart = ''; dash.rangeEnd = ''; dash.preset = 'all'; save(); render(); break;
+    case 'set-unit': dash.unit = el.dataset.v; touch(dash); save(); render(); break;
+    case 'set-preset': dash.preset = el.dataset.v; dash.rangeStart = ''; dash.rangeEnd = ''; touch(dash); save(); render(); break;
+    case 'clear-range': dash.rangeStart = ''; dash.rangeEnd = ''; dash.preset = 'all'; touch(dash); save(); render(); break;
     case 'open-dash': state.currentId = id; view = 'dashboard'; editMode = false; save(); render(); break;
-    case 'pin': { const d = state.dashboards.find(d => d.id === id); if (d) { d.pinned = !d.pinned; save(); render(); } break; }
+    case 'fav': { const d = state.dashboards.find(d => d.id === id); if (d) { d.favorite = !d.favorite; save(); render(); } break; }
     case 'rename-dash': {
       const row = el.closest('.list-row'); const d = state.dashboards.find(d => d.id === id);
       if (row && d) {
         row.innerHTML = '<input type="text" id="rn-input" value="' + esc(d.name) + '" style="flex:1;"><button class="tool-btn" id="rn-ok">保存</button>';
         const inp = document.getElementById('rn-input'); inp.focus();
-        document.getElementById('rn-ok').addEventListener('click', () => { d.name = inp.value.trim() || d.name; save(); render(); });
+        document.getElementById('rn-ok').addEventListener('click', () => { d.name = inp.value.trim() || d.name; touch(d); save(); render(); });
       }
       break; }
     case 'del-dash': { const d = state.dashboards.find(d => d.id === id); if (d) confirmModal('ダッシュボード「' + d.name + '」を削除しますか？', '削除する', () => {
@@ -1311,16 +1363,16 @@ document.addEventListener('click', e => {
       save(); render(); }); break; }
     case 'add-dash': addDashboardModal(); break;
     case 'add-panel': if (dash) addPanelModal(dash); break;
-    case 'panel-up': case 'panel-down': { if (dash) { const i = dash.panels.findIndex(p => p.id === id); move(dash.panels, i, act === 'panel-up' ? -1 : 1); save(); render(); } break; }
-    case 'del-panel': if (dash) { const f = findPanel(id); if (f) confirmModal('パネル「' + f.panel.name + '」を削除しますか？', '削除する', () => { dash.panels = dash.panels.filter(p => p.id !== id); save(); render(); }); } break;
-    case 'set-colorset': { const f = findPanel(el.dataset.pid); if (f) { f.panel.colorSet = Number(el.dataset.v); save(); render(); } break; }
+    case 'panel-up': case 'panel-down': { if (dash) { const i = dash.panels.findIndex(p => p.id === id); move(dash.panels, i, act === 'panel-up' ? -1 : 1); touch(dash); save(); render(); } break; }
+    case 'del-panel': if (dash) { const f = findPanel(id); if (f) confirmModal('パネル「' + f.panel.name + '」を削除しますか？', '削除する', () => { dash.panels = dash.panels.filter(p => p.id !== id); touch(dash); save(); render(); }); } break;
+    case 'set-colorset': { const f = findPanel(el.dataset.pid); if (f) { f.panel.colorSet = Number(el.dataset.v); touch(f.dash); save(); render(); } break; }
     case 'add-series': { const f = findPanel(el.dataset.pid); if (f) addSeriesModal(f.panel); break; }
-    case 'series-up': case 'series-down': { const f = findSeries(id); if (f) { const i = f.panel.series.findIndex(s => s.id === id); move(f.panel.series, i, act === 'series-up' ? -1 : 1); save(); render(); } break; }
-    case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.tag = nextTag(f.panel); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); save(); render(); } break; }
-    case 'del-series': { const f = findSeries(id); if (f) confirmModal('メトリクス「' + f.series.name + '」を削除しますか？', '削除する', () => { f.panel.series = f.panel.series.filter(s => s.id !== id); save(); render(); }); break; }
-    case 'del-point': { const f = findSeries(el.dataset.sid); if (f) { f.series.points = f.series.points.filter(p => p.id !== id); save(); checkNotifications(); render(); } break; }
-    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { const t = newThreshold(f.panel); f.panel.thresholds.push(t); uiOpen.thr.add(t.id); save(); render(); } break; }
-    case 'del-thr': { const f = thrOwner(id); if (f) confirmModal('閾値「' + f.thr.name + '」を削除しますか？', '削除する', () => { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); save(); render(); }); break; }
+    case 'series-up': case 'series-down': { const f = findSeries(id); if (f) { const i = f.panel.series.findIndex(s => s.id === id); move(f.panel.series, i, act === 'series-up' ? -1 : 1); touch(f.dash); save(); render(); } break; }
+    case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.tag = nextTag(f.panel); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); touch(f.dash); save(); render(); } break; }
+    case 'del-series': { const f = findSeries(id); if (f) confirmModal('メトリクス「' + f.series.name + '」を削除しますか？', '削除する', () => { f.panel.series = f.panel.series.filter(s => s.id !== id); touch(f.dash); save(); render(); }); break; }
+    case 'del-point': { const f = findSeries(el.dataset.sid); if (f) { f.series.points = f.series.points.filter(p => p.id !== id); touch(f.dash); save(); checkNotifications(); render(); } break; }
+    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { const t = newThreshold(f.panel); f.panel.thresholds.push(t); uiOpen.thr.add(t.id); touch(f.dash); save(); render(); } break; }
+    case 'del-thr': { const f = thrOwner(id); if (f) confirmModal('閾値「' + f.thr.name + '」を削除しますか？', '削除する', () => { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); touch(f.dash); save(); render(); }); break; }
     case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } else { installGuide(); } break;
     case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
     case 'reload': location.reload(); break;
@@ -1337,6 +1389,7 @@ document.addEventListener('change', e => {
     const f = findPanel(el.dataset.pid); if (!f) return;
     if (el.dataset.pfield === 'name') f.panel.name = el.value.trim() || f.panel.name;
     if (el.dataset.pfield === 'notify') f.panel.notify = el.checked;
+    touch(f.dash);
     save(); checkNotifications(); render(); return;
   }
   if (el.dataset.sfield) {
@@ -1345,12 +1398,14 @@ document.addEventListener('change', e => {
     if (k === 'cumulative') f.series.cumulative = el.checked;
     else if (k === 'name') f.series.name = el.value.trim() || f.series.name;
     else f.series[k] = el.value;
+    touch(f.dash);
     save(); checkNotifications(); render(); return;
   }
   if (el.dataset.ptfield) {
     const f = findSeries(el.dataset.sid); if (!f) return;
     const pt = f.series.points.find(p => p.id === el.dataset.ptid); if (!pt) return;
     if (el.dataset.ptfield === 'value') pt.value = num(el.value); else pt.at = el.value;
+    touch(f.dash);
     save(); checkNotifications(); render(); return;
   }
   if (el.dataset.tfield) {
@@ -1358,11 +1413,19 @@ document.addEventListener('change', e => {
     const k = el.dataset.tfield;
     if (k === 'days') f.thr[k] = num(el.value);
     else f.thr[k] = el.value;
+    touch(f.dash);
     save(); checkNotifications(); render(); return;
   }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches && e.target.matches('input')) { e.target.blur(); }
+});
+/* dashboard search: re-render only the rows so the input keeps focus */
+document.addEventListener('input', e => {
+  if (e.target.id !== 'dash-search') return;
+  listSearch = e.target.value;
+  const rows = document.getElementById('dash-rows');
+  if (rows) rows.innerHTML = dashRowsHTML(filteredDashboards(), '該当するダッシュボードがありません');
 });
 
 /* ---------------- init ---------------- */
