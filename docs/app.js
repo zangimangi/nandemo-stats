@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.6 */
+/* なんでも統計 静的版 v1.7 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.6';
+const APP_VERSION = 'v1.7';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -206,11 +206,38 @@ function checkNotifications() {
   }
   if (changed) save();
 }
-/* expression line values aligned to slotKeys (time-series, period none/days): [{key, value}] (missing slots filled with 0) */
+/* aggregated value of one series over the raw points inside the calendar period
+   (month/year) that contains endD, counting only points up to endD. This is the
+   "period so far" value: for 合算/件数 it grows as points accumulate within the
+   period, for 最大/平均 it is the running max/average. null when no points yet. */
+function periodSoFarValue(series, periodUnit, endD, agg) {
+  const gk = bucketKey(endD, periodUnit);
+  const vals = [];
+  for (const pt of series.points) {
+    const d = pdate(pt.at);
+    if (d && d <= endD && bucketKey(d, periodUnit) === gk) vals.push(num(pt.value));
+  }
+  return aggValues(vals, agg);
+}
+/* expression line values aligned to slotKeys (time-series): [{key, value}] (missing slots filled with 0).
+   month/year thresholds plot the within-period aggregate accumulated from the period
+   start up to each slot, resetting at every period boundary. */
 function exprBuckets(dash, panel, thr, slotKeys) {
-  if (thr.periodType === 'month' || thr.periodType === 'year') return null;
   const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
   if (!per.length || !slotKeys || !slotKeys.length) return null;
+  if (thr.periodType === 'month' || thr.periodType === 'year') {
+    const unit = thr.periodType;
+    return slotKeys.map(k => {
+      const endD = bucketEnd(k, dash.unit);
+      let total = 0;
+      thr.terms.forEach((t, i) => {
+        const sr = per[i]; if (!sr) return;
+        const v = periodSoFarValue(sr, unit, endD, thr.agg);
+        if (v !== null) total += v * num(t.coef);
+      });
+      return { key: k, value: total };
+    });
+  }
   if (thr.periodType === 'days') {
     /* rolling window of raw points ending at each slot's bucket end */
     return slotKeys.map(k => {
@@ -301,9 +328,24 @@ function intervalSeriesValues(dash, series, startMs, width, count) {
   });
 }
 function exprIntervalValues(dash, panel, thr, startMs, width, count) {
-  if (thr.periodType === 'month' || thr.periodType === 'year') return null;
   const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
   if (!per.length) return null;
+  if (thr.periodType === 'month' || thr.periodType === 'year') {
+    /* within-period aggregate accumulated up to each interval's end (the period is
+       the one containing the interval's last instant), resetting at period boundaries */
+    const unit = thr.periodType;
+    return Array.from({ length: count }, (_, i) => {
+      const endMs = startMs + (i + 1) * width;
+      const endD = new Date(endMs - 1);
+      let total = 0;
+      thr.terms.forEach((t, ti) => {
+        const sr = per[ti]; if (!sr) return;
+        const v = periodSoFarValue(sr, unit, endD, thr.agg);
+        if (v !== null) total += v * num(t.coef);
+      });
+      return total;
+    });
+  }
   if (thr.periodType === 'days') {
     /* rolling window of raw points ending at each interval end */
     return Array.from({ length: count }, (_, i) => {
