@@ -1,0 +1,817 @@
+'use strict';
+/* なんでも統計 静的版 v1.0 */
+const STORE_KEY = 'nandemo-stats-v1';
+const APP_VERSION = 'v1.0';
+
+const COLOR_SETS = [
+  ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
+  ['#ffa94d', '#74c0fc', '#8ce99a', '#faa2c1', '#b197fc', '#66d9e8'],
+  ['#ff2255', '#00b4d8', '#ffd60a', '#38b000', '#8338ec', '#ff7a30'],
+  ['#868e96', '#5c7cfa', '#66a80f', '#b08968', '#748ffc', '#40916c']
+];
+const AGGS = [['sum', '合算'], ['avg', '平均'], ['max', '最大'], ['count', '件数']];
+const CHARTS = [['line', '折れ線'], ['bar', '棒'], ['pie', '円']];
+const UNITS = [['minute', '分'], ['hour', '時間'], ['day', '日'], ['month', '月'], ['year', '年']];
+const OPS = ['>', '≧', '<', '≦'];
+
+let uidC = 0;
+function uid() { return 'id' + Date.now().toString(36) + (uidC++).toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+function fmtNum(v) { if (!Number.isFinite(v)) return '0'; const r = Math.round(v * 100) / 100; return String(r); }
+function pad(n) { return String(n).padStart(2, '0'); }
+
+/* ---------------- state ---------------- */
+let state = loadState();
+let view = 'dashboard'; /* dashboard | list | settings | notifications */
+let editMode = false;
+let rangeOpen = false;
+let sidebarOpen = false;
+let deferredInstall = null;
+
+function emptyState() { return { dashboards: [], notifications: [], theme: 'system', currentId: null }; }
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return emptyState();
+    const s = JSON.parse(raw);
+    if (!s || !Array.isArray(s.dashboards)) return emptyState();
+    s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
+    s.theme = s.theme || 'system';
+    return s;
+  } catch (e) { return emptyState(); }
+}
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
+
+function curDash() { return state.dashboards.find(d => d.id === state.currentId) || state.dashboards[0] || null; }
+function findPanel(pid) { for (const d of state.dashboards) { const p = d.panels.find(p => p.id === pid); if (p) return { dash: d, panel: p }; } return null; }
+function findSeries(sid) { for (const d of state.dashboards) for (const p of d.panels) { const s = p.series.find(s => s.id === sid); if (s) return { dash: d, panel: p, series: s }; } return null; }
+function newDashboard(name) { return { id: uid(), name: name || 'ダッシュボード', pinned: false, unit: 'day', preset: 'all', rangeStart: '', rangeEnd: '', panels: [] }; }
+function newPanel(name, kind) { return { id: uid(), name: name || 'パネル', kind: kind || 'ts', colorSet: 0, notify: true, series: [], thresholds: [] }; }
+function newSeries(o) { return Object.assign({ id: uid(), name: 'メトリクス', chart: 'line', unit: '', agg: 'sum', cumulative: false, points: [] }, o || {}); }
+function newThreshold(panel) { const s0 = panel.series[0]; return { id: uid(), name: '閾値', terms: s0 ? [{ seriesId: s0.id, coef: 1 }] : [], op: '>', value: 0, periodType: 'none', days: 7, agg: 'sum' }; }
+
+/* ---------------- dates / buckets ---------------- */
+function pdate(str) { const d = new Date(str); return Number.isNaN(d.getTime()) ? null : d; }
+function bucketKey(date, unit) {
+  const y = date.getFullYear(), m = pad(date.getMonth() + 1), dd = pad(date.getDate()), h = pad(date.getHours()), mi = pad(date.getMinutes());
+  if (unit === 'minute') return y + '-' + m + '-' + dd + 'T' + h + ':' + mi;
+  if (unit === 'hour') return y + '-' + m + '-' + dd + 'T' + h;
+  if (unit === 'day') return y + '-' + m + '-' + dd;
+  if (unit === 'month') return y + '-' + m;
+  return String(y);
+}
+function bucketLabel(key, unit) {
+  if (unit === 'minute') return key.slice(5).replace('T', ' ');
+  if (unit === 'hour') return key.slice(5).replace('T', ' ') + ':00';
+  if (unit === 'day') return key.slice(5).replace('-', '/');
+  if (unit === 'month') return key.replace('-', '/');
+  return key;
+}
+function aggValues(vals, agg) {
+  if (!vals.length) return null;
+  if (agg === 'count') return vals.length;
+  if (agg === 'avg') return vals.reduce((a, b) => a + b, 0) / vals.length;
+  if (agg === 'max') return Math.max.apply(null, vals);
+  return vals.reduce((a, b) => a + b, 0);
+}
+function rangeOf(dash) {
+  /* returns {start:Date|null, end:Date|null} applied to time-series panels */
+  const s = dash.rangeStart ? pdate(dash.rangeStart) : null;
+  const e = dash.rangeEnd ? pdate(dash.rangeEnd) : null;
+  if (s || e) return { start: s, end: e };
+  if (dash.preset === '7' || dash.preset === '30') {
+    let maxT = null;
+    for (const p of dash.panels) for (const sr of p.series) for (const pt of sr.points) { const d = pdate(pt.at); if (d && (maxT === null || d > maxT)) maxT = d; }
+    if (!maxT) return { start: null, end: null };
+    const days = Number(dash.preset);
+    return { start: new Date(maxT.getTime() - (days - 1) * 86400000), end: null };
+  }
+  return { start: null, end: null };
+}
+function inRange(dash, date) { const r = rangeOf(dash); if (r.start && date < r.start) return false; if (r.end && date > r.end) return false; return true; }
+function rangeText(dash) {
+  const f = v => v ? v.replace('T', ' ') : '指定なし';
+  if (dash.rangeStart || dash.rangeEnd) return f(dash.rangeStart) + ' 〜 ' + f(dash.rangeEnd);
+  if (dash.preset === '7') return '直近7日';
+  if (dash.preset === '30') return '直近30日';
+  return '全期間';
+}
+/* series values for a time-series panel: [{key, value}] sorted by bucket */
+function seriesBuckets(dash, series) {
+  const map = new Map();
+  for (const pt of series.points) {
+    const d = pdate(pt.at); if (!d) continue;
+    if (!inRange(dash, d)) continue;
+    const k = bucketKey(d, dash.unit);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(num(pt.value));
+  }
+  const keys = Array.from(map.keys()).sort();
+  let run = 0;
+  return keys.map(k => {
+    let v = aggValues(map.get(k), series.agg);
+    if (series.cumulative) { run += v; v = run; }
+    return { key: k, value: v };
+  });
+}
+/* category series values: [{label, value}] aggregated by label (insertion order) */
+function seriesCats(series) {
+  const map = new Map();
+  for (const pt of series.points) {
+    const k = String(pt.at == null ? '' : pt.at);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(num(pt.value));
+  }
+  return Array.from(map.entries()).map(([label, vals]) => ({ label, value: aggValues(vals, series.agg) }));
+}
+function sortedDesc(arr) { return arr.slice().sort((a, b) => b.value - a.value); }
+
+/* ---------------- thresholds ---------------- */
+function seriesWindowValue(dash, series, thr) {
+  /* aggregated value of a series under a threshold's period setting; returns {value, periodKey} or null */
+  const pts = series.points.map(pt => ({ d: pdate(pt.at), v: num(pt.value) })).filter(x => x.d);
+  if (!pts.length) return null;
+  if (panelKindOf(series) === 'cat') {
+    const v = aggValues(pts.map(x => x.v), series.agg);
+    return v === null ? null : { value: v, periodKey: 'all' };
+  }
+  const latest = pts.reduce((a, b) => (b.d > a ? b.d : a), pts[0].d);
+  if (thr.periodType === 'days') {
+    const from = new Date(latest.getTime() - Number(thr.days || 7) * 86400000);
+    const vals = pts.filter(x => x.d > from && x.d <= latest).map(x => x.v);
+    const v = aggValues(vals, thr.agg);
+    return v === null ? null : { value: v, periodKey: bucketKey(latest, 'day') };
+  }
+  if (thr.periodType === 'month' || thr.periodType === 'year') {
+    const unit = thr.periodType;
+    const gk = bucketKey(latest, unit);
+    const vals = pts.filter(x => bucketKey(x.d, unit) === gk).map(x => x.v);
+    const v = aggValues(vals, thr.agg);
+    return v === null ? null : { value: v, periodKey: gk };
+  }
+  /* none: latest bucket under dashboard unit */
+  const bk = seriesBuckets(dash, series);
+  if (!bk.length) return null;
+  return { value: bk[bk.length - 1].value, periodKey: bk[bk.length - 1].key };
+}
+function panelKindOf(series) { const f = findSeries(series.id); return f ? f.panel.kind : 'ts'; }
+function evalThreshold(dash, panel, thr) {
+  if (!thr.terms.length) return null;
+  let total = 0, periodKey = '';
+  for (const t of thr.terms) {
+    const sr = panel.series.find(s => s.id === t.seriesId);
+    if (!sr) continue;
+    const r = seriesWindowValue(dash, sr, thr);
+    if (!r) return null;
+    total += r.value * num(t.coef);
+    if (r.periodKey > periodKey) periodKey = r.periodKey;
+  }
+  const cmp = { '>': total > thr.value, '≧': total >= thr.value, '<': total < thr.value, '≦': total <= thr.value };
+  return { current: total, exceeded: !!cmp[thr.op], periodKey };
+}
+function periodSuffix(thr) {
+  const aggName = (AGGS.find(a => a[0] === thr.agg) || [])[1] || '';
+  if (thr.periodType === 'days') return '（過去' + thr.days + '日の' + aggName + '）';
+  if (thr.periodType === 'month') return '（月ごとの' + aggName + '）';
+  if (thr.periodType === 'year') return '（年ごとの' + aggName + '）';
+  return '';
+}
+function exprText(panel, thr) {
+  const parts = thr.terms.map(t => {
+    const sr = panel.series.find(s => s.id === t.seriesId);
+    const nm = sr ? sr.name : '?';
+    return num(t.coef) === 1 ? nm : nm + ' ×' + fmtNum(num(t.coef));
+  });
+  return parts.join(' + ') + periodSuffix(thr) + ' ' + thr.op + ' ' + fmtNum(num(thr.value));
+}
+function fmtDateTime(d) { return d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+function checkNotifications() {
+  let changed = false;
+  for (const dash of state.dashboards) {
+    for (const panel of dash.panels) {
+      if (!panel.notify) continue;
+      for (const thr of panel.thresholds) {
+        const r = evalThreshold(dash, panel, thr);
+        if (!r || !r.exceeded) continue;
+        const key = thr.id + '|' + r.periodKey;
+        if (state.notifications.some(n => n.key === key)) continue;
+        state.notifications.unshift({
+          id: uid(), key, at: new Date().toISOString(),
+          dashboardName: dash.name, panelName: panel.name,
+          expr: exprText(panel, thr), current: r.current, threshold: thr.name
+        });
+        changed = true;
+      }
+    }
+  }
+  if (changed) save();
+}
+/* expression line values per bucket (time-series, period none/days) */
+function exprBuckets(dash, panel, thr) {
+  if (thr.periodType === 'month' || thr.periodType === 'year') return null;
+  const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
+  if (!per.length) return null;
+  const keySet = new Set();
+  const bucketVals = per.map(sr => { const m = new Map(seriesBuckets(dash, sr).map(b => [b.key, b.value])); m.forEach((v, k) => keySet.add(k)); return m; });
+  const keys = Array.from(keySet).sort();
+  if (thr.periodType === 'days') {
+    /* rolling window of raw points ending at each bucket end */
+    return keys.map(k => {
+      let total = 0;
+      thr.terms.forEach((t, i) => {
+        const sr = per[i]; if (!sr) return;
+        const endD = bucketEnd(k, dash.unit);
+        const from = new Date(endD.getTime() - Number(thr.days || 7) * 86400000);
+        const vals = sr.points.map(pt => ({ d: pdate(pt.at), v: num(pt.value) })).filter(x => x.d && x.d > from && x.d <= endD).map(x => x.v);
+        const v = aggValues(vals, thr.agg);
+        if (v !== null) total += v * num(t.coef);
+      });
+      return { key: k, value: total };
+    });
+  }
+  return keys.map(k => {
+    let total = 0;
+    thr.terms.forEach((t, i) => { const v = bucketVals[i].get(k); if (v != null) total += v * num(t.coef); });
+    return { key: k, value: total };
+  });
+}
+function bucketEnd(key, unit) {
+  if (unit === 'minute') return new Date(key.replace(' ', 'T') + ':59');
+  if (unit === 'hour') return new Date(key + ':59');
+  if (unit === 'day') return new Date(key + 'T23:59');
+  if (unit === 'month') { const p = key.split('-'); return new Date(Number(p[0]), Number(p[1]), 0, 23, 59); }
+  return new Date(key + '-12-31T23:59');
+}
+
+/* ---------------- charts (SVG) ---------------- */
+const CW = 720, CH = 260, PL = 52, PR = 10, PT = 12, PB = 28;
+function yScale(maxV) {
+  let max = maxV > 0 ? maxV : 1;
+  const pow = Math.pow(10, Math.floor(Math.log10(max)));
+  let step = pow;
+  for (const m of [1, 2, 2.5, 5, 10]) { if (pow * m >= max / 4) { step = pow * m; break; } step = pow * 10; }
+  const top = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = 0; v <= top + 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
+  return { top, ticks };
+}
+function axisSVG(scale, unitLabel) {
+  const ih = CH - PT - PB;
+  let s = '<g class="grid">';
+  for (const t of scale.ticks) { const y = PT + ih - (t / scale.top) * ih; s += '<line x1="' + PL + '" y1="' + y + '" x2="' + (CW - PR) + '" y2="' + y + '"/>'; }
+  s += '</g><g class="axis">';
+  for (const t of scale.ticks) { const y = PT + ih - (t / scale.top) * ih; s += '<text x="' + (PL - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + fmtNum(t) + '</text>'; }
+  if (unitLabel) s += '<text x="' + (PL + 4) + '" y="' + (PT - 2) + '">' + esc(unitLabel) + '</text>';
+  return s + '</g>';
+}
+let chartSeq = 0;
+/* combined line/bar chart for a time-series panel */
+function tsChart(dash, panel) {
+  const colors = COLOR_SETS[panel.colorSet] || COLOR_SETS[0];
+  const lineBar = panel.series.filter(s => s.chart !== 'pie');
+  const perSeries = lineBar.map(s => seriesBuckets(dash, s));
+  const keySet = new Set();
+  perSeries.forEach(bs => bs.forEach(b => keySet.add(b.key)));
+  const keys = Array.from(keySet).sort();
+  const exprs = panel.thresholds.map(thr => ({ thr, pts: exprBuckets(dash, panel, thr) })).filter(x => x.pts && x.pts.length);
+  let maxV = 0;
+  perSeries.forEach(bs => bs.forEach(b => { if (b.value > maxV) maxV = b.value; }));
+  exprs.forEach(x => x.pts.forEach(p => { if (p.value > maxV) maxV = p.value; }));
+  panel.thresholds.forEach(thr => { if (num(thr.value) > maxV) maxV = num(thr.value); });
+  const scale = yScale(maxV);
+  const iw = CW - PL - PR, ih = CH - PT - PB;
+  const X = i => keys.length <= 1 ? PL + iw / 2 : PL + (i / (keys.length - 1)) * iw;
+  const Y = v => PT + ih - (v / scale.top) * ih;
+  const unitLabel = (lineBar.find(s => s.unit) || {}).unit || '';
+  let s = '<svg viewBox="0 0 ' + CW + ' ' + CH + '" role="img">';
+  s += axisSVG(scale, unitLabel);
+  /* bars */
+  const barSeriesIdx = lineBar.map((s2, i) => s2.chart === 'bar' ? i : -1).filter(i => i >= 0);
+  const slot = keys.length ? iw / Math.max(keys.length, 1) : iw;
+  barSeriesIdx.forEach((si, bi) => {
+    const bw = Math.min(26, (slot * 0.7) / Math.max(barSeriesIdx.length, 1));
+    perSeries[si].forEach(b => {
+      const i = keys.indexOf(b.key);
+      const cx = keys.length <= 1 ? PL + iw / 2 : X(i);
+      const x = cx - (bw * barSeriesIdx.length) / 2 + bi * bw;
+      s += '<rect x="' + x.toFixed(1) + '" y="' + Y(b.value).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, (PT + ih) - Y(b.value)).toFixed(1) + '" fill="' + colors[si % colors.length] + '"/>';
+    });
+  });
+  /* lines */
+  lineBar.forEach((sr, si) => {
+    if (sr.chart !== 'line') return;
+    const pts = perSeries[si].map(b => [X(keys.indexOf(b.key)), Y(b.value)]);
+    if (pts.length > 1) s += '<polyline fill="none" stroke="' + colors[si % colors.length] + '" stroke-width="2.5" points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+    pts.forEach(p => { s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.5" fill="' + colors[si % colors.length] + '"/>'; });
+  });
+  /* threshold lines */
+  for (const thr of panel.thresholds) {
+    const y = Y(num(thr.value));
+    s += '<line class="thr-line" x1="' + PL + '" y1="' + y + '" x2="' + (CW - PR) + '" y2="' + y + '"/>';
+    s += '<text class="thr-label" x="' + (CW - PR) + '" y="' + (y - 5) + '" text-anchor="end">' + esc(thr.name) + '</text>';
+  }
+  for (const x of exprs) {
+    const pts = x.pts.map(p => [X(keys.indexOf(p.key)), Y(p.value)]);
+    if (pts.length > 1) s += '<polyline class="expr-line" points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+  }
+  /* x labels */
+  s += '<g class="axis">';
+  const stepL = Math.max(1, Math.ceil(keys.length / 6));
+  keys.forEach((k, i) => { if (i % stepL === 0 || i === keys.length - 1) { const last = i === keys.length - 1 && keys.length > 1; s += '<text x="' + X(i) + '" y="' + (CH - 8) + '" text-anchor="' + (last ? 'end' : 'middle') + '">' + esc(bucketLabel(k, dash.unit)) + '</text>'; } });
+  s += '</g>';
+  /* hover overlays */
+  keys.forEach((k, i) => {
+    const items = lineBar.map((sr, si) => { const b = perSeries[si].find(b2 => b2.key === k); return b ? { name: sr.name, value: b.value, color: colors[si % colors.length] } : null; }).filter(Boolean);
+    const x0 = keys.length <= 1 ? PL : X(i) - (i > 0 ? (X(i) - X(i - 1)) / 2 : (keys.length > 1 ? (X(1) - X(0)) / 2 : iw / 2));
+    const x1 = keys.length <= 1 ? CW - PR : X(i) + (i < keys.length - 1 ? (X(i + 1) - X(i)) / 2 : (X(i) - X(i - 1)) / 2);
+    s += '<rect class="hover-zone" x="' + x0 + '" y="' + PT + '" width="' + Math.max(1, x1 - x0) + '" height="' + ih + '" fill="transparent" data-tip="' + esc(JSON.stringify({ title: bucketLabel(k, dash.unit), items })) + '"/>';
+  });
+  s += '</svg>';
+  const legend = lineBar.map((sr, si) => '<span class="li"><span class="dot" style="background:' + colors[si % colors.length] + '"></span>' + esc(sr.name) + '</span>').join('');
+  return { svg: s, legend };
+}
+/* bar/line chart for one category series */
+function catChart(panel, series) {
+  const colors = COLOR_SETS[panel.colorSet] || COLOR_SETS[0];
+  const data = seriesCats(series);
+  const idx = panel.series.indexOf(series);
+  const color = colors[idx % colors.length];
+  let maxV = 0; data.forEach(d => { if (d.value > maxV) maxV = d.value; });
+  const scale = yScale(maxV);
+  const iw = CW - PL - PR, ih = CH - PT - PB;
+  const Y = v => PT + ih - (v / scale.top) * ih;
+  let s = '<svg viewBox="0 0 ' + CW + ' ' + CH + '" role="img">';
+  s += axisSVG(scale, series.unit || '');
+  const slot = data.length ? iw / data.length : iw;
+  data.forEach((d, i) => {
+    const cx = PL + slot * i + slot / 2;
+    if (series.chart === 'line') { /* drawn below as polyline */ }
+    else {
+      const bw = Math.min(44, slot * 0.6);
+      s += '<rect x="' + (cx - bw / 2) + '" y="' + Y(d.value) + '" width="' + bw + '" height="' + Math.max(0, (PT + ih) - Y(d.value)) + '" fill="' + color + '"/>';
+    }
+    s += '<rect class="hover-zone" x="' + (PL + slot * i) + '" y="' + PT + '" width="' + slot + '" height="' + ih + '" fill="transparent" data-tip="' + esc(JSON.stringify({ title: d.label, items: [{ name: series.name, value: d.value, color }] })) + '"/>';
+  });
+  if (series.chart === 'line' && data.length) {
+    const pts = data.map((d, i) => [PL + slot * i + slot / 2, Y(d.value)]);
+    if (pts.length > 1) s += '<polyline fill="none" stroke="' + color + '" stroke-width="2.5" points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+    pts.forEach(p => { s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="3.5" fill="' + color + '"/>'; });
+  }
+  s += '<g class="axis">';
+  const stepL = Math.max(1, Math.ceil(data.length / 8));
+  data.forEach((d, i) => { if (i % stepL === 0) s += '<text x="' + (PL + slot * i + slot / 2) + '" y="' + (CH - 8) + '" text-anchor="middle">' + esc(d.label.length > 8 ? d.label.slice(0, 8) : d.label) + '</text>'; });
+  s += '</g></svg>';
+  return s;
+}
+/* pie chart: slices from 0 o'clock, clockwise, descending */
+function pieChart(panel, entries, seriesName) {
+  const colors = COLOR_SETS[panel.colorSet] || COLOR_SETS[0];
+  const data = sortedDesc(entries.filter(e => e.value > 0));
+  const total = data.reduce((a, b) => a + b.value, 0);
+  if (!total) return { svg: '', legend: '' };
+  const R = 100, CX = 110, CY = 110;
+  let s = '<svg viewBox="0 0 220 220" role="img" style="max-width:240px;margin:0 auto;">';
+  let ang = -Math.PI / 2;
+  data.forEach((d, i) => {
+    const frac = d.value / total;
+    const a2 = ang + frac * Math.PI * 2;
+    const large = frac > 0.5 ? 1 : 0;
+    const x1 = CX + R * Math.cos(ang), y1 = CY + R * Math.sin(ang);
+    const x2 = CX + R * Math.cos(a2), y2 = CY + R * Math.sin(a2);
+    const color = colors[i % colors.length];
+    if (data.length === 1) s += '<circle cx="' + CX + '" cy="' + CY + '" r="' + R + '" fill="' + color + '" data-tip="' + esc(JSON.stringify({ title: d.label, items: [{ name: seriesName || d.label, value: d.value, color }] })) + '"/>';
+    else s += '<path d="M' + CX + ',' + CY + ' L' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' A' + R + ',' + R + ' 0 ' + large + ' 1 ' + x2.toFixed(1) + ',' + y2.toFixed(1) + ' Z" fill="' + color + '" data-tip="' + esc(JSON.stringify({ title: d.label, items: [{ name: seriesName || d.label, value: d.value, color }] })) + '"/>';
+    ang = a2;
+  });
+  s += '</svg>';
+  const legend = data.map((d, i) => '<span class="li"><span class="dot" style="background:' + colors[i % colors.length] + '"></span>' + esc(d.label) + ' ' + fmtNum(Math.round(d.value / total * 1000) / 10) + '%</span>').join('');
+  return { svg: s, legend, total };
+}
+
+/* ---------------- render ---------------- */
+const $main = document.getElementById('main');
+const $header = document.getElementById('header');
+const $sidebar = document.getElementById('sidebar');
+const $fab = document.getElementById('fab');
+const ICONS = {
+  menu: '<svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>',
+  dash: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h13S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.14-1.4l2.1-1.63-2-3.46-2.49 1a7 7 0 0 0-2.42-1.4L13.66 2.6h-3.32l-.39 2.51a7 7 0 0 0-2.42 1.4l-2.49-1-2 3.46 2.1 1.63A7 7 0 0 0 5 12c0 .48.05.94.14 1.4l-2.1 1.63 2 3.46 2.49-1a7 7 0 0 0 2.42 1.4l.39 2.51h3.32l.39-2.51a7 7 0 0 0 2.42-1.4l2.49 1 2-3.46-2.1-1.63c.09-.46.14-.92.14-1.4z"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><line x1="12" y1="16" x2="12" y2="21" stroke="currentColor" stroke-width="2"/></svg>'
+};
+function renderSidebar() {
+  const unread = state.notifications.filter(n => !n.read).length;
+  $sidebar.className = sidebarOpen ? 'expanded' : '';
+  $sidebar.innerHTML =
+    '<button class="rail-btn" data-act="menu"><span class="ic">' + ICONS.menu + '</span><span class="lb">メニュー</span></button>' +
+    '<button class="rail-btn' + (view === 'dashboard' || view === 'list' ? ' active' : '') + '" data-act="go-list"><span class="ic">' + ICONS.dash + '</span><span class="lb">ダッシュボード</span></button>' +
+    '<button class="rail-btn' + (view === 'notifications' ? ' active' : '') + '" data-act="go-notif"><span class="ic">' + ICONS.bell + '</span><span class="lb">通知</span>' + (unread ? '<span class="badge">' + unread + '</span>' : '') + '</button>' +
+    '<div class="spacer"></div>' +
+    '<button class="rail-btn' + (view === 'settings' ? ' active' : '') + '" data-act="go-settings"><span class="ic">' + ICONS.gear + '</span><span class="lb">設定</span></button>';
+}
+function renderHeader() {
+  const dash = curDash();
+  let title = 'なんでも統計';
+  if (view === 'list') title = 'ダッシュボード';
+  else if (view === 'settings') title = '設定';
+  else if (view === 'notifications') title = '通知';
+  else if (dash) title = dash.name;
+  let h = '<div class="hrow"><h1>' + esc(title) + '</h1>';
+  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? '完了' : '編集') + '</button>';
+  h += '</div>';
+  if (view === 'dashboard' && dash) {
+    h += '<div id="range-tab" class="' + (rangeOpen ? 'open' : '') + '">' +
+      '<button id="range-head" data-act="toggle-range"><span class="rt">集計範囲</span><span class="rv">' + esc(rangeText(dash)) + '</span><span class="chev">▾</span></button>' +
+      '<div id="range-body"><div class="inner">' +
+      '<div class="row"><label>集計単位</label>' + UNITS.map(u => '<button class="chip' + (dash.unit === u[0] ? ' on' : '') + '" data-act="set-unit" data-v="' + u[0] + '">' + u[1] + '</button>').join('') + '</div>' +
+      '<div class="row"><label>期間</label>' +
+      '<button class="chip' + (dash.preset === 'all' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="all">全期間</button>' +
+      '<button class="chip' + (dash.preset === '7' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="7">直近7日</button>' +
+      '<button class="chip' + (dash.preset === '30' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="30">直近30日</button></div>' +
+      '<div class="row"><label>開始</label><input type="datetime-local" id="range-start" value="' + esc(dash.rangeStart || '') + '">' +
+      '<label>終了</label><input type="datetime-local" id="range-end" value="' + esc(dash.rangeEnd || '') + '">' +
+      '<button class="chip" data-act="clear-range">解除</button></div>' +
+      '</div></div></div>';
+  }
+  $header.innerHTML = h;
+  const rs = document.getElementById('range-start'), re = document.getElementById('range-end');
+  if (rs) rs.addEventListener('change', () => { dash.rangeStart = rs.value; save(); render(); });
+  if (re) re.addEventListener('change', () => { dash.rangeEnd = re.value; save(); render(); });
+}
+function summaryHTML(dash, panel, series) {
+  if (series.chart === 'pie') return '';
+  let vals = [];
+  if (panel.kind === 'ts') { const bs = seriesBuckets(dash, series); vals = bs.map(b => b.value); var latest = bs.length ? bs[bs.length - 1].value : null; }
+  else { const cs = seriesCats(series); vals = cs.map(c => c.value); var latest = vals.length ? vals[vals.length - 1] : null; }
+  if (!vals.length) return '';
+  const sum = vals.reduce((a, b) => a + b, 0);
+  const avg = sum / vals.length;
+  const u = series.unit ? ' ' + esc(series.unit) : '';
+  return '<div class="summary">' +
+    '<span class="sv"><span class="sk">最新</span><b>' + fmtNum(latest) + '</b>' + u + '</span>' +
+    '<span class="sv"><span class="sk">合計</span><b>' + fmtNum(sum) + '</b>' + u + '</span>' +
+    '<span class="sv"><span class="sk">平均</span><b>' + fmtNum(avg) + '</b>' + u + '</span></div>';
+}
+function panelViewHTML(dash, panel) {
+  let h = '<section class="panel" data-panel="' + panel.id + '">';
+  h += '<div class="phead"><h2>' + esc(panel.name) + '</h2></div>';
+  if (panel.notify) {
+    for (const thr of panel.thresholds) {
+      const r = evalThreshold(dash, panel, thr);
+      if (r && r.exceeded) h += '<div class="banner">' + esc(thr.name) + '：' + esc(exprText(panel, thr)) + '（現在 ' + fmtNum(r.current) + '）</div>';
+    }
+  }
+  if (panel.kind === 'ts') {
+    const chart = tsChart(dash, panel);
+    if (chart.svg && panel.series.some(s => s.chart !== 'pie')) { h += '<div class="chart-wrap">' + chart.svg + '</div><div class="legend">' + chart.legend + '</div>'; }
+    for (const sr of panel.series) {
+      h += '<div class="series-block"><div class="series-name">' + esc(sr.name) + '</div>';
+      if (sr.chart === 'pie') {
+        const pie = pieChart(panel, seriesBuckets(dash, sr).map(b => ({ label: bucketLabel(b.key, dash.unit), value: b.value })), sr.name);
+        if (pie.svg) h += '<div class="chart-wrap">' + pie.svg + '</div><div class="legend">' + pie.legend + '</div><div class="summary"><span class="sv"><span class="sk">合計</span><b>' + fmtNum(pie.total) + '</b>' + (sr.unit ? ' ' + esc(sr.unit) : '') + '</span></div>';
+      } else h += summaryHTML(dash, panel, sr);
+      h += '</div>';
+    }
+  } else {
+    for (const sr of panel.series) {
+      h += '<div class="series-block"><div class="series-name">' + esc(sr.name) + '</div>';
+      if (sr.chart === 'pie') {
+        const pie = pieChart(panel, seriesCats(sr), sr.name);
+        if (pie.svg) h += '<div class="chart-wrap">' + pie.svg + '</div><div class="legend">' + pie.legend + '</div><div class="summary"><span class="sv"><span class="sk">合計</span><b>' + fmtNum(pie.total) + '</b>' + (sr.unit ? ' ' + esc(sr.unit) : '') + '</span></div>';
+      } else {
+        h += '<div class="chart-wrap">' + catChart(panel, sr) + '</div>' + summaryHTML(dash, panel, sr);
+      }
+      h += '</div>';
+    }
+  }
+  return h + '</section>';
+}
+function renderDashboard() {
+  const dash = curDash();
+  if (!dash) { $main.innerHTML = ''; return; }
+  if (editMode) { $main.innerHTML = dash.panels.map(p => panelEditHTML(dash, p)).join('') + '<button class="add-dashed" data-act="add-panel">＋ パネルを追加</button>'; }
+  else $main.innerHTML = dash.panels.map(p => panelViewHTML(dash, p)).join('');
+}
+function renderList() {
+  const sorted = state.dashboards.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  let h = '<div class="sect">';
+  for (const d of sorted) {
+    h += '<div class="list-row" data-dash="' + d.id + '">' +
+      '<button class="tool-btn pin' + (d.pinned ? ' on' : '') + '" data-act="pin" data-id="' + d.id + '" aria-label="ピン留め">' + ICONS.pin + '</button>' +
+      '<button class="nm" data-act="open-dash" data-id="' + d.id + '">' + esc(d.name) + '</button>' +
+      '<button class="tool-btn" data-act="rename-dash" data-id="' + d.id + '">✎</button>' +
+      '<button class="tool-btn danger" data-act="del-dash" data-id="' + d.id + '">🗑</button></div>';
+  }
+  h += '<button class="add-dashed" data-act="add-dash">＋ ダッシュボードを追加</button></div>';
+  $main.innerHTML = h;
+}
+function renderSettings() {
+  $main.innerHTML = '<div class="sect">' +
+    '<button class="big-btn" data-act="install">ホームに追加</button>' +
+    '<div class="cap">テーマ変更</div>' +
+    '<div class="theme-row">' +
+    '<button class="chip' + (state.theme === 'system' ? ' on' : '') + '" data-act="theme" data-v="system">システム</button>' +
+    '<button class="chip' + (state.theme === 'light' ? ' on' : '') + '" data-act="theme" data-v="light">ライト</button>' +
+    '<button class="chip' + (state.theme === 'dark' ? ' on' : '') + '" data-act="theme" data-v="dark">ダーク</button></div>' +
+    '<button class="big-btn" data-act="reload">更新</button>' +
+    '<button class="big-btn danger-btn" data-act="wipe">すべてのデータを削除</button>' +
+    '<div class="version">なんでも統計 ' + APP_VERSION + '</div></div>';
+}
+function renderNotifications() {
+  let h = '<div class="sect">';
+  for (const n of state.notifications) {
+    const d = pdate(n.at);
+    h += '<div class="notif"><div class="nt">' + (d ? fmtDateTime(d) : '') + '</div>' +
+      '<div class="nx">' + esc(n.dashboardName) + ' ・ ' + esc(n.panelName) + '</div>' +
+      '<div class="nx">' + esc(n.expr) + '（現在 ' + fmtNum(num(n.current)) + '）</div></div>';
+  }
+  $main.innerHTML = h + '</div>';
+}
+function render() {
+  renderSidebar();
+  renderHeader();
+  if (view === 'list') renderList();
+  else if (view === 'settings') renderSettings();
+  else if (view === 'notifications') renderNotifications();
+  else renderDashboard();
+  const dash = curDash();
+  $fab.hidden = !(view === 'dashboard' && dash && !editMode);
+  bindTooltips();
+}
+
+/* ---------------- edit mode ---------------- */
+function optList(pairs, cur) { return pairs.map(p => '<option value="' + p[0] + '"' + (p[0] === cur ? ' selected' : '') + '>' + p[1] + '</option>').join(''); }
+function panelEditHTML(dash, panel) {
+  const colors = COLOR_SETS;
+  let h = '<section class="panel" data-panel="' + panel.id + '"><div class="phead">' +
+    '<input class="name-input" type="text" data-pfield="name" data-pid="' + panel.id + '" value="' + esc(panel.name) + '">' +
+    '<button class="tool-btn" data-act="panel-up" data-id="' + panel.id + '">↑</button>' +
+    '<button class="tool-btn" data-act="panel-down" data-id="' + panel.id + '">↓</button>' +
+    '<button class="tool-btn danger" data-act="del-panel" data-id="' + panel.id + '">削除</button></div>';
+  h += '<div class="colorset-row">' + colors.map((set, i) =>
+    '<button class="colorset-btn' + (panel.colorSet === i ? ' on' : '') + '" data-act="set-colorset" data-pid="' + panel.id + '" data-v="' + i + '">' +
+    set.slice(0, 3).map(c => '<span class="dot" style="background:' + c + '"></span>').join('') + '</button>').join('') + '</div>';
+  for (const sr of panel.series) h += seriesEditHTML(dash, panel, sr);
+  h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">＋ メトリクスを追加</button>';
+  /* thresholds */
+  h += '<div class="thr-sec"><div class="thead"><span class="tt">閾値</span><span>通知</span>' +
+    '<label class="switch"><input type="checkbox" data-pfield="notify" data-pid="' + panel.id + '"' + (panel.notify ? ' checked' : '') + '><span class="tr"></span></label></div>';
+  for (const thr of panel.thresholds) h += thrEditHTML(panel, thr);
+  h += '<button class="add-dashed" data-act="add-thr" data-pid="' + panel.id + '">＋ 閾値を追加</button></div>';
+  return h + '</section>';
+}
+function seriesEditHTML(dash, panel, sr) {
+  let h = '<div class="series-block" data-series="' + sr.id + '"><div class="phead">' +
+    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
+    '<button class="tool-btn" data-act="series-up" data-id="' + sr.id + '">↑</button>' +
+    '<button class="tool-btn" data-act="series-down" data-id="' + sr.id + '">↓</button>' +
+    '<button class="tool-btn" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
+    '<button class="tool-btn danger" data-act="del-series" data-id="' + sr.id + '">削除</button></div>';
+  h += '<div class="set-grid">' +
+    '<label>グラフ<select data-sfield="chart" data-sid="' + sr.id + '">' + optList(CHARTS, sr.chart) + '</select></label>' +
+    '<label>単位<input type="text" data-sfield="unit" data-sid="' + sr.id + '" value="' + esc(sr.unit) + '"></label>' +
+    '<label>集計方法<select data-sfield="agg" data-sid="' + sr.id + '">' + optList(AGGS, sr.agg) + '</select></label>' +
+    '<label class="checkline"><input type="checkbox" data-sfield="cumulative" data-sid="' + sr.id + '"' + (sr.cumulative ? ' checked' : '') + '>累積</label></div>';
+  /* data rows (edit screen only) */
+  const pts = sr.points.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  h += '<div class="rows-box">';
+  for (const pt of pts) {
+    h += '<div class="drow">' +
+      (panel.kind === 'ts'
+        ? '<input type="datetime-local" data-ptfield="at" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.at) + '">'
+        : '<input type="text" data-ptfield="at" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.at) + '">') +
+      '<input type="number" step="any" data-ptfield="value" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.value) + '">' +
+      '<button class="del" data-act="del-point" data-sid="' + sr.id + '" data-id="' + pt.id + '">×</button></div>';
+  }
+  return h + '</div></div>';
+}
+function thrEditHTML(panel, thr) {
+  const seriesOpts = panel.series.map(s => [s.id, s.name]);
+  let h = '<div class="thr-item" data-thr="' + thr.id + '"><div class="row">' +
+    '<input type="text" data-tfield="name" data-tid="' + thr.id + '" value="' + esc(thr.name) + '" style="flex:1;min-width:120px;">' +
+    '<button class="tool-btn danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
+  thr.terms.forEach((t, i) => {
+    h += '<div class="term-row"><select data-termfield="seriesId" data-tid="' + thr.id + '" data-ti="' + i + '">' + optList(seriesOpts, t.seriesId) + '</select>' +
+      '<span>×</span><input type="number" step="any" data-termfield="coef" data-tid="' + thr.id + '" data-ti="' + i + '" value="' + esc(t.coef) + '">' +
+      '<button class="tool-btn danger" data-act="del-term" data-tid="' + thr.id + '" data-ti="' + i + '">×</button></div>';
+  });
+  h += '<div class="row"><button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">＋ 項</button>' +
+    '<select data-tfield="op" data-tid="' + thr.id + '">' + OPS.map(o => '<option' + (o === thr.op ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>' +
+    '<input type="number" step="any" data-tfield="value" data-tid="' + thr.id + '" value="' + esc(thr.value) + '" style="width:96px;"></div>';
+  h += '<div class="row"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
+    optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], thr.periodType) + '</select>';
+  if (thr.periodType === 'days') {
+    h += '<select data-tfield="days" data-tid="' + thr.id + '">' + [7, 30, 90, 365].map(d => '<option value="' + d + '"' + (Number(thr.days) === d ? ' selected' : '') + '>' + d + '日</option>').join('') + '</select>' +
+      '<input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '" style="width:90px;">';
+  }
+  if (thr.periodType !== 'none') h += '<label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select>';
+  return h + '</div></div>';
+}
+
+/* ---------------- modal / sheet ---------------- */
+const $modal = document.getElementById('modal-root');
+const $sheet = document.getElementById('sheet-root');
+function closeOverlays() { $modal.innerHTML = ''; $sheet.innerHTML = ''; }
+function openModal(html) { $modal.innerHTML = '<div class="overlay center" data-act-overlay="1"><div class="modal">' + html + '</div></div>'; }
+function openSheet(html) { $sheet.innerHTML = '<div class="overlay" data-act-overlay="1"><div class="sheet">' + html + '</div></div>'; }
+function confirmModal(msg, okLabel, onOk) {
+  openModal('<h3>' + esc(msg) + '</h3><div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn danger" id="confirm-ok">' + esc(okLabel) + '</button></div>');
+  document.getElementById('confirm-ok').addEventListener('click', () => { closeOverlays(); onOk(); });
+}
+function addDashboardModal() {
+  openModal('<h3>ダッシュボードを追加</h3><label>名前<input type="text" id="m-dash-name"></label>' +
+    '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="m-dash-ok">追加</button></div>');
+  document.getElementById('m-dash-ok').addEventListener('click', () => {
+    const name = document.getElementById('m-dash-name').value.trim() || 'ダッシュボード';
+    const d = newDashboard(name); state.dashboards.push(d); state.currentId = d.id; save(); closeOverlays(); view = 'dashboard'; render();
+  });
+}
+function addPanelModal(dash) {
+  openModal('<h3>パネルを追加</h3><label>名前<input type="text" id="m-panel-name"></label>' +
+    '<label>種類<select id="m-panel-kind"><option value="ts">時系列</option><option value="cat">カテゴリ</option></select></label>' +
+    '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="m-panel-ok">追加</button></div>');
+  document.getElementById('m-panel-ok').addEventListener('click', () => {
+    const name = document.getElementById('m-panel-name').value.trim() || 'パネル';
+    dash.panels.push(newPanel(name, document.getElementById('m-panel-kind').value));
+    save(); closeOverlays(); render();
+  });
+}
+function addSeriesModal(panel) {
+  openModal('<h3>メトリクスを追加</h3>' +
+    '<label>名前<input type="text" id="m-s-name"></label>' +
+    '<label>グラフ<select id="m-s-chart">' + optList(CHARTS, 'line') + '</select></label>' +
+    '<div class="row"><label>単位<input type="text" id="m-s-unit"></label>' +
+    '<label>集計方法<select id="m-s-agg">' + optList(AGGS, 'sum') + '</select></label></div>' +
+    '<label class="checkline"><input type="checkbox" id="m-s-cum">累積</label>' +
+    '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="m-s-ok">追加</button></div>');
+  document.getElementById('m-s-ok').addEventListener('click', () => {
+    panel.series.push(newSeries({
+      name: document.getElementById('m-s-name').value.trim() || 'メトリクス',
+      chart: document.getElementById('m-s-chart').value,
+      unit: document.getElementById('m-s-unit').value.trim(),
+      agg: document.getElementById('m-s-agg').value,
+      cumulative: document.getElementById('m-s-cum').checked
+    }));
+    save(); closeOverlays(); render();
+  });
+}
+function addDataSheet(dash) {
+  const opts = [];
+  for (const p of dash.panels) for (const s of p.series) opts.push({ pid: p.id, sid: s.id, kind: p.kind, label: p.name + ' / ' + s.name });
+  if (!opts.length) return;
+  openSheet('<h3>データを追加</h3>' +
+    '<label>メトリクス<select id="d-series">' + opts.map(o => '<option value="' + o.sid + '" data-kind="' + o.kind + '">' + esc(o.label) + '</option>').join('') + '</select></label>' +
+    '<label id="d-at-wrap">日時<input type="datetime-local" id="d-at"></label>' +
+    '<label>数値<input type="number" step="any" id="d-value"></label>' +
+    '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="d-ok">追加</button></div>');
+  const sel = document.getElementById('d-series'), atWrap = document.getElementById('d-at-wrap');
+  const syncKind = () => {
+    const kind = sel.options[sel.selectedIndex].dataset.kind;
+    if (kind === 'cat') atWrap.innerHTML = 'カテゴリ<input type="text" id="d-at">';
+    else { atWrap.innerHTML = '日時<input type="datetime-local" id="d-at">'; const now = new Date(); document.getElementById('d-at').value = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + 'T' + pad(now.getHours()) + ':' + pad(now.getMinutes()); }
+  };
+  sel.addEventListener('change', syncKind); syncKind();
+  document.getElementById('d-ok').addEventListener('click', () => {
+    const f = findSeries(sel.value); if (!f) return;
+    const at = document.getElementById('d-at').value;
+    const val = document.getElementById('d-value').value;
+    if (at === '' || val === '') return;
+    f.series.points.push({ id: uid(), at, value: num(val) });
+    save(); checkNotifications(); closeOverlays(); render();
+  });
+}
+
+/* ---------------- tooltip ---------------- */
+const $tip = document.getElementById('tooltip');
+function showTip(x, y, data) {
+  let h = '<div class="tt">' + esc(data.title) + '</div>';
+  for (const it of data.items) h += '<div class="ti"><span class="dot" style="background:' + it.color + '"></span>' + esc(it.name) + '：' + fmtNum(num(it.value)) + '</div>';
+  $tip.innerHTML = h; $tip.hidden = false;
+  const r = $tip.getBoundingClientRect();
+  $tip.style.left = Math.min(x + 12, window.innerWidth - r.width - 8) + 'px';
+  $tip.style.top = Math.max(8, y - r.height - 10) + 'px';
+}
+function hideTip() { $tip.hidden = true; }
+function bindTooltips() {
+  document.querySelectorAll('[data-tip]').forEach(el => {
+    const data = JSON.parse(el.getAttribute('data-tip'));
+    el.addEventListener('mousemove', e => showTip(e.clientX, e.clientY, data));
+    el.addEventListener('mouseenter', e => showTip(e.clientX, e.clientY, data));
+    el.addEventListener('mouseleave', hideTip);
+    el.addEventListener('touchstart', e => { const t = e.touches[0]; showTip(t.clientX, t.clientY, data); }, { passive: true });
+  });
+}
+
+/* ---------------- theme ---------------- */
+const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  let t = state.theme;
+  if (t === 'system') t = mqDark.matches ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+}
+mqDark.addEventListener && mqDark.addEventListener('change', applyTheme);
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
+
+/* ---------------- events ---------------- */
+function move(arr, i, dir) { const j = i + dir; if (j < 0 || j >= arr.length) return; const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+document.addEventListener('click', e => {
+  if (e.target.classList && e.target.classList.contains('overlay')) { closeOverlays(); return; }
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act, id = el.dataset.id;
+  const dash = curDash();
+  switch (act) {
+    case 'menu': sidebarOpen = !sidebarOpen; renderSidebar(); break;
+    case 'go-list': view = 'list'; editMode = false; sidebarOpen = false; render(); break;
+    case 'go-notif': view = 'notifications'; editMode = false; sidebarOpen = false; state.notifications.forEach(n => n.read = true); save(); render(); break;
+    case 'go-settings': view = 'settings'; editMode = false; sidebarOpen = false; render(); break;
+    case 'toggle-edit': editMode = !editMode; render(); break;
+    case 'toggle-range': rangeOpen = !rangeOpen; renderHeader(); break;
+    case 'set-unit': dash.unit = el.dataset.v; save(); render(); break;
+    case 'set-preset': dash.preset = el.dataset.v; dash.rangeStart = ''; dash.rangeEnd = ''; save(); render(); break;
+    case 'clear-range': dash.rangeStart = ''; dash.rangeEnd = ''; dash.preset = 'all'; save(); render(); break;
+    case 'open-dash': state.currentId = id; view = 'dashboard'; editMode = false; save(); render(); break;
+    case 'pin': { const d = state.dashboards.find(d => d.id === id); if (d) { d.pinned = !d.pinned; save(); render(); } break; }
+    case 'rename-dash': {
+      const row = el.closest('.list-row'); const d = state.dashboards.find(d => d.id === id);
+      if (row && d) {
+        row.innerHTML = '<input type="text" id="rn-input" value="' + esc(d.name) + '" style="flex:1;"><button class="tool-btn" id="rn-ok">保存</button>';
+        const inp = document.getElementById('rn-input'); inp.focus();
+        document.getElementById('rn-ok').addEventListener('click', () => { d.name = inp.value.trim() || d.name; save(); render(); });
+      }
+      break; }
+    case 'del-dash': { const d = state.dashboards.find(d => d.id === id); if (d) confirmModal('ダッシュボード「' + d.name + '」を削除しますか？', '削除する', () => {
+      state.dashboards = state.dashboards.filter(x => x.id !== id);
+      if (state.currentId === id) state.currentId = state.dashboards[0] ? state.dashboards[0].id : null;
+      save(); render(); }); break; }
+    case 'add-dash': addDashboardModal(); break;
+    case 'add-panel': if (dash) addPanelModal(dash); break;
+    case 'panel-up': case 'panel-down': { if (dash) { const i = dash.panels.findIndex(p => p.id === id); move(dash.panels, i, act === 'panel-up' ? -1 : 1); save(); render(); } break; }
+    case 'del-panel': if (dash) { const f = findPanel(id); if (f) confirmModal('パネル「' + f.panel.name + '」を削除しますか？', '削除する', () => { dash.panels = dash.panels.filter(p => p.id !== id); save(); render(); }); } break;
+    case 'set-colorset': { const f = findPanel(el.dataset.pid); if (f) { f.panel.colorSet = Number(el.dataset.v); save(); render(); } break; }
+    case 'add-series': { const f = findPanel(el.dataset.pid); if (f) addSeriesModal(f.panel); break; }
+    case 'series-up': case 'series-down': { const f = findSeries(id); if (f) { const i = f.panel.series.findIndex(s => s.id === id); move(f.panel.series, i, act === 'series-up' ? -1 : 1); save(); render(); } break; }
+    case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); save(); render(); } break; }
+    case 'del-series': { const f = findSeries(id); if (f) confirmModal('メトリクス「' + f.series.name + '」を削除しますか？', '削除する', () => { f.panel.series = f.panel.series.filter(s => s.id !== id); save(); render(); }); break; }
+    case 'del-point': { const f = findSeries(el.dataset.sid); if (f) { f.series.points = f.series.points.filter(p => p.id !== id); save(); checkNotifications(); render(); } break; }
+    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { f.panel.thresholds.push(newThreshold(f.panel)); save(); render(); } break; }
+    case 'del-thr': { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); save(); render(); break; }
+    case 'add-term': { const f = thrOwner(el.dataset.tid); if (f && f.panel.series.length) { f.thr.terms.push({ seriesId: f.panel.series[0].id, coef: 1 }); save(); render(); } break; }
+    case 'del-term': { const f = thrOwner(el.dataset.tid); if (f) { f.thr.terms.splice(Number(el.dataset.ti), 1); save(); render(); } break; }
+    case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } break;
+    case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
+    case 'reload': location.reload(); break;
+    case 'wipe': confirmModal('すべてのデータを削除しますか？', '削除する', () => { state.dashboards = []; state.notifications = []; state.currentId = null; editMode = false; save(); view = 'list'; render(); }); break;
+    case 'close-overlay': closeOverlays(); break;
+  }
+});
+function thrOwner(tid) { for (const d of state.dashboards) for (const p of d.panels) { const t = p.thresholds.find(t => t.id === tid); if (t) return { dash: d, panel: p, thr: t }; } return null; }
+$fab.addEventListener('click', () => { const dash = curDash(); if (dash) addDataSheet(dash); });
+
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.pfield) {
+    const f = findPanel(el.dataset.pid); if (!f) return;
+    if (el.dataset.pfield === 'name') f.panel.name = el.value.trim() || f.panel.name;
+    if (el.dataset.pfield === 'notify') f.panel.notify = el.checked;
+    save(); checkNotifications(); render(); return;
+  }
+  if (el.dataset.sfield) {
+    const f = findSeries(el.dataset.sid); if (!f) return;
+    const k = el.dataset.sfield;
+    if (k === 'cumulative') f.series.cumulative = el.checked;
+    else if (k === 'name') f.series.name = el.value.trim() || f.series.name;
+    else f.series[k] = el.value;
+    save(); checkNotifications(); render(); return;
+  }
+  if (el.dataset.ptfield) {
+    const f = findSeries(el.dataset.sid); if (!f) return;
+    const pt = f.series.points.find(p => p.id === el.dataset.ptid); if (!pt) return;
+    if (el.dataset.ptfield === 'value') pt.value = num(el.value); else pt.at = el.value;
+    save(); checkNotifications(); render(); return;
+  }
+  if (el.dataset.tfield) {
+    const f = thrOwner(el.dataset.tid); if (!f) return;
+    const k = el.dataset.tfield;
+    if (k === 'value' || k === 'days') f.thr[k] = num(el.value);
+    else f.thr[k] = el.value;
+    save(); checkNotifications(); render(); return;
+  }
+  if (el.dataset.termfield) {
+    const f = thrOwner(el.dataset.tid); if (!f) return;
+    const t = f.thr.terms[Number(el.dataset.ti)]; if (!t) return;
+    if (el.dataset.termfield === 'coef') t.coef = num(el.value); else t.seriesId = el.value;
+    save(); checkNotifications(); render();
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches && e.target.matches('input')) { e.target.blur(); }
+});
+
+/* ---------------- init ---------------- */
+applyTheme();
+if (!curDash()) view = 'list';
+checkNotifications();
+render();
