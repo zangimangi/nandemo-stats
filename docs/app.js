@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.21 */
+/* なんでも統計 静的版 v1.22 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.21';
+const APP_VERSION = 'v1.22';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -34,7 +34,7 @@ let rangeOpen = false;
 let sidebarOpen = false;
 let deferredInstall = null;
 
-function emptyState() { return { dashboards: [], notifications: [], theme: 'system', currentId: null }; }
+function emptyState() { return { dashboards: [], notifications: [], theme: 'system', currentId: null, lastOpenedId: null }; }
 /* Normalize a parsed state object (from localStorage or an imported backup
    file). Returns null when the shape is not a nandemo-stats state at all;
    missing optional arrays are filled in so a hand-edited or older file
@@ -81,6 +81,9 @@ function normalizeState(s) {
       }
     }
     if (!s.dashboards.some(d => d.id === s.currentId)) s.currentId = s.dashboards[0] ? s.dashboards[0].id : null;
+    /* v1.22: last opened dashboard (quick-record target). Legacy states
+       have none recorded, so fall back to the current dashboard. */
+    if (!s.dashboards.some(d => d.id === s.lastOpenedId)) s.lastOpenedId = s.currentId;
     return s;
 }
 function loadState() {
@@ -128,6 +131,8 @@ function importBackupFile(file) {
 function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
 /* mark a dashboard as updated now (list order is last-updated first) */
 function touch(d) { if (d) d.updatedAt = Date.now(); }
+/* v1.22: remember the dashboard the user last opened (quick record) */
+function markOpened(d) { if (d) state.lastOpenedId = d.id; }
 
 function curDash() { return state.dashboards.find(d => d.id === state.currentId) || state.dashboards[0] || null; }
 function findPanel(pid) { for (const d of state.dashboards) { const p = d.panels.find(p => p.id === pid); if (p) return { dash: d, panel: p }; } return null; }
@@ -860,6 +865,7 @@ const ICONS = {
   menu: lucide('<line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/>', 24),
   dash: lucide('<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>', 24),
   bell: lucide('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>', 24),
+  plusCircle: lucide('<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>', 24),
   gear: lucide('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>', 24),
   star: lucide('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26"/>', 20),
   star24: lucide('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26"/>', 24),
@@ -889,6 +895,7 @@ function renderSidebar() {
     '<button class="rail-btn' + (view === 'dashboard' || view === 'list' ? ' active' : '') + '" data-act="go-list"><span class="ic">' + ICONS.dash + '</span><span class="lb">ダッシュボード</span></button>' +
     '<button class="rail-btn' + (view === 'favorites' ? ' active' : '') + '" data-act="go-fav"><span class="ic">' + ICONS.star24 + '</span><span class="lb">お気に入り</span></button>' +
     '<button class="rail-btn' + (view === 'notifications' ? ' active' : '') + '" data-act="go-notif"><span class="ic">' + ICONS.bell + '</span><span class="lb">通知</span>' + (unread ? '<span class="badge">' + unread + '</span>' : '') + '</button>' +
+    '<button class="rail-btn" data-act="quick-record"><span class="ic">' + ICONS.plusCircle + '</span><span class="lb">記録</span></button>' +
     '<div class="spacer"></div>' +
     '<button class="rail-btn' + (view === 'help' ? ' active' : '') + '" data-act="go-help"><span class="ic">' + ICONS.help + '</span><span class="lb">ヘルプ</span></button>' +
     '<button class="rail-btn' + (view === 'settings' ? ' active' : '') + '" data-act="go-settings"><span class="ic">' + ICONS.gear + '</span><span class="lb">設定</span></button>';
@@ -1208,7 +1215,7 @@ function addDashboardModal() {
     '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="m-dash-ok">追加</button></div>');
   document.getElementById('m-dash-ok').addEventListener('click', () => {
     const name = document.getElementById('m-dash-name').value.trim() || 'ダッシュボード';
-    const d = newDashboard(name); state.dashboards.push(d); state.currentId = d.id; save(); closeOverlays(); view = 'dashboard'; render();
+    const d = newDashboard(name); state.dashboards.push(d); state.currentId = d.id; markOpened(d); save(); closeOverlays(); view = 'dashboard'; render();
   });
 }
 function addPanelModal(dash) {
@@ -1404,6 +1411,16 @@ document.addEventListener('click', e => {
     case 'go-fav': view = 'favorites'; editMode = false; sidebarOpen = false; render(); break;
     case 'go-help': view = 'help'; editMode = false; sidebarOpen = false; render(); break;
     case 'go-notif': view = 'notifications'; editMode = false; freshThr.clear(); sidebarOpen = false; state.notifications.forEach(n => n.read = true); save(); render(); break;
+    case 'quick-record': {
+      /* open the last opened dashboard (falling back to the most recently
+         updated one) with its data-entry sheet already open */
+      const target = state.dashboards.find(d => d.id === state.lastOpenedId) || sortedDashboards()[0] || null;
+      editMode = false; freshThr.clear(); sidebarOpen = false;
+      if (!target) { view = 'list'; render(); break; }
+      state.currentId = target.id; markOpened(target); view = 'dashboard'; save(); render();
+      addDataSheet(target);
+      break;
+    }
     case 'open-notif': {
       const n = state.notifications.find(x => x.id === id);
       if (!n) break;
@@ -1411,7 +1428,7 @@ document.addEventListener('click', e => {
          match for notifications recorded before IDs were stored */
       const target = (n.dashboardId && state.dashboards.find(d => d.id === n.dashboardId)) || state.dashboards.find(d => d.name === n.dashboardName) || null;
       if (!target) break;
-      state.currentId = target.id; view = 'dashboard'; editMode = false; sidebarOpen = false; save(); render();
+      state.currentId = target.id; markOpened(target); view = 'dashboard'; editMode = false; sidebarOpen = false; save(); render();
       const panel = (n.panelId && target.panels.find(p => p.id === n.panelId)) || target.panels.find(p => p.name === n.panelName) || null;
       if (panel) {
         const sec = document.querySelector('section.panel[data-panel="' + panel.id + '"]');
@@ -1427,7 +1444,7 @@ document.addEventListener('click', e => {
     case 'set-unit': dash.unit = el.dataset.v; touch(dash); save(); render(); break;
     case 'set-preset': dash.preset = el.dataset.v; dash.rangeStart = ''; dash.rangeEnd = ''; touch(dash); save(); render(); break;
     case 'clear-range': dash.rangeStart = ''; dash.rangeEnd = ''; dash.preset = 'all'; touch(dash); save(); render(); break;
-    case 'open-dash': state.currentId = id; view = 'dashboard'; editMode = false; freshThr.clear(); save(); render(); break;
+    case 'open-dash': state.currentId = id; state.lastOpenedId = id; view = 'dashboard'; editMode = false; freshThr.clear(); save(); render(); break;
     case 'fav': { const d = state.dashboards.find(d => d.id === id); if (d) { d.favorite = !d.favorite; save(); render(); } break; }
     case 'rename-dash': {
       const row = el.closest('.list-row'); const d = state.dashboards.find(d => d.id === id);
@@ -1440,6 +1457,7 @@ document.addEventListener('click', e => {
     case 'del-dash': { const d = state.dashboards.find(d => d.id === id); if (d) confirmModal('ダッシュボード「' + d.name + '」を削除しますか？', '削除する', () => {
       state.dashboards = state.dashboards.filter(x => x.id !== id);
       if (state.currentId === id) state.currentId = state.dashboards[0] ? state.dashboards[0].id : null;
+      if (state.lastOpenedId === id) state.lastOpenedId = state.currentId;
       save(); render(); }); break; }
     case 'add-dash': addDashboardModal(); break;
     case 'add-panel': if (dash) addPanelModal(dash); break;
@@ -1458,7 +1476,7 @@ document.addEventListener('click', e => {
     case 'export': exportBackup(); break;
     case 'import': { const f = document.getElementById('import-file'); if (f) f.click(); break; }
     case 'reload': location.reload(); break;
-    case 'wipe': confirmModal('すべてのデータを削除しますか？', '削除する', () => { state.dashboards = []; state.notifications = []; state.currentId = null; editMode = false; save(); view = 'list'; render(); }); break;
+    case 'wipe': confirmModal('すべてのデータを削除しますか？', '削除する', () => { state.dashboards = []; state.notifications = []; state.currentId = null; state.lastOpenedId = null; editMode = false; save(); view = 'list'; render(); }); break;
     case 'close-overlay': closeOverlays(); break;
   }
 });
@@ -1521,5 +1539,8 @@ document.addEventListener('input', e => {
 save();
 applyTheme();
 if (!curDash()) view = 'list';
+/* the dashboard shown at launch counts as the last opened one */
+const bootDash = curDash();
+if (bootDash && state.lastOpenedId !== bootDash.id) { markOpened(bootDash); save(); }
 checkNotifications();
 render();
