@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.12 */
+/* なんでも統計 静的版 v1.13 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.12';
+const APP_VERSION = 'v1.13';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -969,8 +969,8 @@ function panelEditHTML(dash, panel) {
 }
 function seriesEditHTML(dash, panel, sr) {
   let h = '<div class="series-block" data-series="' + sr.id + '"><div class="phead">' +
-    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
     (sr.tag ? '<span class="tag-chip" title="計算式で使うタグ">' + esc(sr.tag) + '</span>' : '') +
+    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
     '<button class="tool-btn" data-act="series-up" data-id="' + sr.id + '">' + ICONS.chevUp + '</button>' +
     '<button class="tool-btn" data-act="series-down" data-id="' + sr.id + '">' + ICONS.chevDown + '</button>' +
     '<button class="tool-btn" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
