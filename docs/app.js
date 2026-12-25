@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.9 */
+/* なんでも統計 静的版 v1.10 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.9';
+const APP_VERSION = 'v1.10';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -38,6 +38,9 @@ function loadState() {
     if (!s || !Array.isArray(s.dashboards)) return emptyState();
     s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
     s.theme = s.theme || 'system';
+    /* canonicalize stored threshold periods so loose/legacy values resolve
+       to the period the user selected (see thrPeriod) */
+    for (const d of s.dashboards) for (const p of (d.panels || [])) for (const t of (p.thresholds || [])) t.periodType = thrPeriod(t);
     return s;
   } catch (e) { return emptyState(); }
 }
@@ -127,6 +130,19 @@ function seriesCats(series) {
 function sortedDesc(arr) { return arr.slice().sort((a, b) => b.value - a.value); }
 
 /* ---------------- thresholds ---------------- */
+/* canonical period kind of a threshold. Stored values are normalized through
+   this helper everywhere (judge, expression line, edit form) so a loose or
+   legacy stored value ('monthly', 'Month', ' month ', a `period` field, ...)
+   still resolves to the period aggregation the user selected, instead of
+   silently falling through to the no-period (daily) value column. */
+function thrPeriod(thr) {
+  let p = thr.periodType != null ? thr.periodType : (thr.period != null ? thr.period : '');
+  p = String(p).trim().toLowerCase();
+  if (p === 'month' || p === 'monthly') return 'month';
+  if (p === 'year' || p === 'yearly' || p === 'annual' || p === 'annually') return 'year';
+  if (p === 'days') return 'days';
+  return 'none';
+}
 function seriesWindowValue(dash, series, thr) {
   /* aggregated value of a series under a threshold's period setting; returns {value, periodKey} or null */
   const pts = series.points.map(pt => ({ d: pdate(pt.at), v: num(pt.value) })).filter(x => x.d);
@@ -136,14 +152,15 @@ function seriesWindowValue(dash, series, thr) {
     return v === null ? null : { value: v, periodKey: 'all' };
   }
   const latest = pts.reduce((a, b) => (b.d > a ? b.d : a), pts[0].d);
-  if (thr.periodType === 'days') {
+  const period = thrPeriod(thr);
+  if (period === 'days') {
     const from = new Date(latest.getTime() - Number(thr.days || 7) * 86400000);
     const vals = pts.filter(x => x.d > from && x.d <= latest).map(x => x.v);
     const v = aggValues(vals, thr.agg);
     return v === null ? null : { value: v, periodKey: bucketKey(latest, 'day') };
   }
-  if (thr.periodType === 'month' || thr.periodType === 'year') {
-    const unit = thr.periodType;
+  if (period === 'month' || period === 'year') {
+    const unit = period;
     const gk = bucketKey(latest, unit);
     const vals = pts.filter(x => bucketKey(x.d, unit) === gk).map(x => x.v);
     const v = aggValues(vals, thr.agg);
@@ -171,9 +188,10 @@ function evalThreshold(dash, panel, thr) {
 }
 function periodSuffix(thr) {
   const aggName = (AGGS.find(a => a[0] === thr.agg) || [])[1] || '';
-  if (thr.periodType === 'days') return '（過去' + thr.days + '日の' + aggName + '）';
-  if (thr.periodType === 'month') return '（月ごとの' + aggName + '）';
-  if (thr.periodType === 'year') return '（年ごとの' + aggName + '）';
+  const period = thrPeriod(thr);
+  if (period === 'days') return '（過去' + thr.days + '日の' + aggName + '）';
+  if (period === 'month') return '（月ごとの' + aggName + '）';
+  if (period === 'year') return '（年ごとの' + aggName + '）';
   return '';
 }
 function exprText(panel, thr) {
@@ -225,8 +243,9 @@ function periodSoFarValue(series, periodUnit, endD, agg) {
 function exprBuckets(dash, panel, thr, slotKeys) {
   const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
   if (!per.length || !slotKeys || !slotKeys.length) return null;
-  if (thr.periodType === 'month' || thr.periodType === 'year') {
-    const unit = thr.periodType;
+  const period = thrPeriod(thr);
+  if (period === 'month' || period === 'year') {
+    const unit = period;
     return slotKeys.map(k => {
       const endD = bucketEnd(k, dash.unit);
       let total = 0;
@@ -238,7 +257,7 @@ function exprBuckets(dash, panel, thr, slotKeys) {
       return { key: k, value: total };
     });
   }
-  if (thr.periodType === 'days') {
+  if (period === 'days') {
     /* rolling window of raw points ending at each slot's bucket end */
     return slotKeys.map(k => {
       let total = 0;
@@ -330,10 +349,11 @@ function intervalSeriesValues(dash, series, startMs, width, count) {
 function exprIntervalValues(dash, panel, thr, startMs, width, count) {
   const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
   if (!per.length) return null;
-  if (thr.periodType === 'month' || thr.periodType === 'year') {
+  const period = thrPeriod(thr);
+  if (period === 'month' || period === 'year') {
     /* within-period aggregate accumulated up to each interval's end (the period is
        the one containing the interval's last instant), resetting at period boundaries */
-    const unit = thr.periodType;
+    const unit = period;
     return Array.from({ length: count }, (_, i) => {
       const endMs = startMs + (i + 1) * width;
       const endD = new Date(endMs - 1);
@@ -346,7 +366,7 @@ function exprIntervalValues(dash, panel, thr, startMs, width, count) {
       return total;
     });
   }
-  if (thr.periodType === 'days') {
+  if (period === 'days') {
     /* rolling window of raw points ending at each interval end */
     return Array.from({ length: count }, (_, i) => {
       const endMs = startMs + (i + 1) * width;
@@ -812,13 +832,14 @@ function thrEditHTML(panel, thr) {
   h += '<div class="row">' + (thr.terms.length ? '' : '<button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>') +
     '<select data-tfield="op" data-tid="' + thr.id + '">' + OPS.map(o => '<option' + (o === thr.op ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>' +
     '<input type="number" step="any" data-tfield="value" data-tid="' + thr.id + '" value="' + esc(thr.value) + '" style="width:96px;"></div>';
+  const tp = thrPeriod(thr);
   h += '<div class="row"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
-    optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], thr.periodType) + '</select>';
-  if (thr.periodType === 'days') {
+    optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], tp) + '</select>';
+  if (tp === 'days') {
     h += '<select data-tfield="days" data-tid="' + thr.id + '">' + [7, 30, 90, 365].map(d => '<option value="' + d + '"' + (Number(thr.days) === d ? ' selected' : '') + '>' + d + '日</option>').join('') + '</select>' +
       '<input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '" style="width:90px;">';
   }
-  if (thr.periodType !== 'none') h += '<label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select>';
+  if (tp !== 'none') h += '<label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select>';
   return h + '</div></div>';
 }
 
