@@ -176,6 +176,7 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .thr-item .trow input,.thr-item .trow select{flex:1; min-width:0;}
 .thr-item .trow-name input{flex:1; min-width:0; font-weight:600;}
 .thr-item .trow input[type="number"]{flex:0 1 90px;}
+.trow-note{color:var(--muted); font-size:13px; white-space:nowrap; flex:none;}
 .tag-chip{flex:none; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px; color:var(--accent); border:1px solid var(--line); border-radius:6px; padding:3px 7px; background:var(--surface2);}
 .formula-input{flex:1; min-width:160px; font-family:ui-monospace,Menlo,Consolas,monospace;}
 .thr-error{color:var(--danger); font-size:13px; margin-top:6px;}

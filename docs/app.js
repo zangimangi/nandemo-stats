@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.16 */
+/* なんでも統計 静的版 v1.17 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.16';
+const APP_VERSION = 'v1.17';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -1059,8 +1059,7 @@ function thrEditHTML(panel, thr) {
   h += '<div class="trow"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
     optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], tp) + '</select></div>';
   if (tp === 'days') {
-    h += '<div class="trow"><label>日数</label><select data-tfield="days" data-tid="' + thr.id + '">' + [7, 30, 90, 365].map(d => '<option value="' + d + '"' + (Number(thr.days) === d ? ' selected' : '') + '>' + d + '日</option>').join('') + '</select>' +
-      '<input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '"></div>';
+    h += '<div class="trow"><label>日数</label><input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '"><span class="trow-note">日分を集計</span></div>';
   }
   if (tp !== 'none') h += '<div class="trow"><label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select></div>';
   h += '<div class="act-row"><button class="tool-btn mini quiet danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
