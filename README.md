@@ -5,7 +5,7 @@ Muse上のSpace「なんでも統計」の現行仕様を、静的ブラウザ�
 
 - 公開用フォルダ: `docs/`（GitHub Pages の /docs 公開想定）
 - データ保存: ブラウザの localStorage（キー `nandemo-stats-v1`、単一JSON）
-- バージョン: v1.11
+- バージョン: v1.12
 
 ## 構成
 

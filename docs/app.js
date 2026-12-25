@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.11 */
+/* なんでも統計 静的版 v1.12 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.11';
+const APP_VERSION = 'v1.12';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -12,7 +12,6 @@ const COLOR_SETS = [
 const AGGS = [['sum', '合算'], ['avg', '平均'], ['max', '最大'], ['count', '件数']];
 const CHARTS = [['line', '折れ線'], ['bar', '棒'], ['pie', '円']];
 const UNITS = [['minute', '分'], ['hour', '時間'], ['day', '日'], ['month', '月'], ['year', '年']];
-const OPS = ['>', '≧', '<', '≦'];
 
 let uidC = 0;
 function uid() { return 'id' + Date.now().toString(36) + (uidC++).toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
@@ -38,9 +37,18 @@ function loadState() {
     if (!s || !Array.isArray(s.dashboards)) return emptyState();
     s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
     s.theme = s.theme || 'system';
-    /* canonicalize stored threshold periods so loose/legacy values resolve
-       to the period the user selected (see thrPeriod) */
-    for (const d of s.dashboards) for (const p of (d.panels || [])) for (const t of (p.thresholds || [])) t.periodType = thrPeriod(t);
+    for (const d of s.dashboards) for (const p of (d.panels || [])) {
+      /* give every metric a fixed tag (m1, m2, ...) in order; tags never
+         change on reorder/delete afterwards */
+      ensureTags(p);
+      for (const t of (p.thresholds || [])) {
+        /* canonicalize stored threshold periods so loose/legacy values resolve
+           to the period the user selected (see thrPeriod) */
+        t.periodType = thrPeriod(t);
+        /* convert legacy term-based thresholds to the formula form */
+        migrateThreshold(p, t);
+      }
+    }
     return s;
   } catch (e) { return emptyState(); }
 }
@@ -52,7 +60,48 @@ function findSeries(sid) { for (const d of state.dashboards) for (const p of d.p
 function newDashboard(name) { return { id: uid(), name: name || 'ダッシュボード', pinned: false, unit: 'day', preset: 'all', rangeStart: '', rangeEnd: '', panels: [] }; }
 function newPanel(name, kind) { return { id: uid(), name: name || 'パネル', kind: kind || 'ts', colorSet: 0, notify: true, series: [], thresholds: [] }; }
 function newSeries(o) { return Object.assign({ id: uid(), name: 'メトリクス', chart: 'line', unit: '', agg: 'sum', cumulative: false, points: [] }, o || {}); }
-function newThreshold(panel) { const s0 = panel.series[0]; return { id: uid(), name: '閾値', terms: s0 ? [{ seriesId: s0.id, coef: 1 }] : [], op: '>', value: 0, periodType: 'none', days: 7, agg: 'sum' }; }
+function newThreshold(panel) { const s0 = panel.series[0]; return { id: uid(), name: '閾値', formula: s0 && s0.tag ? s0.tag + ' > 0' : '', periodType: 'none', days: 7, agg: 'sum' }; }
+
+/* ---------------- metric tags (m1, m2, ...) ---------------- */
+/* tags are fixed per metric within a panel: assigned in order to legacy
+   metrics on load, and as max+1 when a metric is created, so reordering or
+   deleting a metric never renumbers the others (gaps stay). */
+function panelTagSet(panel) { return new Set(panel.series.map(s => s.tag).filter(Boolean)); }
+function nextTag(panel) {
+  let mx = 0;
+  for (const s of panel.series) { const m = /^m(\d+)$/.exec(s.tag || ''); if (m) mx = Math.max(mx, Number(m[1])); }
+  return 'm' + (mx + 1);
+}
+function ensureTags(panel) {
+  const used = new Set();
+  for (const s of panel.series) {
+    if (s.tag && /^m\d+$/.test(s.tag) && !used.has(s.tag)) used.add(s.tag);
+    else s.tag = null;
+  }
+  let n = 1;
+  for (const s of panel.series) {
+    if (!s.tag) { while (used.has('m' + n)) n++; s.tag = 'm' + n; used.add(s.tag); }
+  }
+}
+/* convert a legacy term-based threshold ({terms, op, value}) into a formula
+   string ({formula}); terms pointing at deleted metrics are dropped */
+function migrateThreshold(panel, thr) {
+  if (typeof thr.formula === 'string') return;
+  if (Array.isArray(thr.terms)) {
+    const parts = [];
+    for (const t of thr.terms) {
+      const sr = panel.series.find(s => s.id === t.seriesId);
+      if (!sr || !sr.tag) continue;
+      const c = num(t.coef);
+      parts.push(c === 1 ? sr.tag : sr.tag + ' * ' + fmtNum(c));
+    }
+    const opMap = { '≧': '>=', '≦': '<=', '>': '>', '<': '<' };
+    thr.formula = parts.length ? parts.join(' + ') + ' ' + (opMap[thr.op] || '>') + ' ' + fmtNum(num(thr.value)) : '';
+    delete thr.terms; delete thr.op; delete thr.value;
+  } else {
+    thr.formula = '';
+  }
+}
 
 /* ---------------- dates / buckets ---------------- */
 function pdate(str) { const d = new Date(str); return Number.isNaN(d.getTime()) ? null : d; }
@@ -172,19 +221,132 @@ function seriesWindowValue(dash, series, thr) {
   return { value: bk[bk.length - 1].value, periodKey: bk[bk.length - 1].key };
 }
 function panelKindOf(series) { const f = findSeries(series.id); return f ? f.panel.kind : 'ts'; }
+
+/* ---------------- threshold formulas ---------------- */
+/* A threshold is one line of text: an arithmetic expression over metric tags
+   (m1, m2, ...; case-insensitive), numbers, + - * / and parentheses, one
+   comparison operator (> >= < <= ==), and a right-hand side that is a number
+   or another expression. Parsed by hand (tokenizer + recursive descent);
+   eval() is never used. */
+function normalizeFormulaText(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\uFF01-\uFF5E]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/　/g, ' ')
+    .replace(/≧/g, '>=').replace(/≦/g, '<=')
+    .replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+}
+/* returns {left, cmp, right, rightConst} or {error: '...'}.
+   rightConst is the numeric value of the right side when it uses no tags. */
+function parseFormula(src, validTags) {
+  const text = normalizeFormulaText(src);
+  if (!text.trim()) return { error: '式が入力されていません' };
+  const toks = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === ' ' || c === '\t' || c === '\n') { i++; continue; }
+    if ((c >= '0' && c <= '9') || (c === '.' && text[i + 1] >= '0' && text[i + 1] <= '9')) {
+      let j = i;
+      while (j < text.length && /[0-9.]/.test(text[j])) j++;
+      const v = Number(text.slice(i, j));
+      if (!Number.isFinite(v)) return { error: '数値が不正です' };
+      toks.push({ t: 'num', v }); i = j; continue;
+    }
+    if (/[a-zA-Z]/.test(c)) {
+      let j = i;
+      while (j < text.length && /[a-zA-Z0-9]/.test(text[j])) j++;
+      const w = text.slice(i, j).toLowerCase();
+      if (!/^m\d+$/.test(w)) return { error: 'タグは m1 の形で入力してください' };
+      if (validTags && !validTags.has(w)) return { error: w + ' はこのパネルにありません' };
+      toks.push({ t: 'tag', v: w }); i = j; continue;
+    }
+    const two = text.substr(i, 2);
+    if (two === '>=' || two === '<=' || two === '==') { toks.push({ t: 'cmp', v: two }); i += 2; continue; }
+    if (c === '>' || c === '<') { toks.push({ t: 'cmp', v: c }); i++; continue; }
+    if (c === '=') { toks.push({ t: 'cmp', v: '==' }); i++; continue; }
+    if (c === '+' || c === '-' || c === '*' || c === '/') { toks.push({ t: 'op', v: c }); i++; continue; }
+    if (c === '(') { toks.push({ t: 'lp' }); i++; continue; }
+    if (c === ')') { toks.push({ t: 'rp' }); i++; continue; }
+    return { error: '使えない文字があります：' + c };
+  }
+  let pos = 0, errMsg = '';
+  const peek = () => toks[pos];
+  function parseExpr() {
+    let l = parseTerm(); if (!l) return null;
+    while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) { const op = toks[pos++].v; const r = parseTerm(); if (!r) return null; l = { t: 'bin', op, l, r }; }
+    return l;
+  }
+  function parseTerm() {
+    let l = parseFactor(); if (!l) return null;
+    while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/')) { const op = toks[pos++].v; const r = parseFactor(); if (!r) return null; l = { t: 'bin', op, l, r }; }
+    return l;
+  }
+  function parseFactor() {
+    const tk = peek(); if (!tk) return null;
+    if (tk.t === 'op' && (tk.v === '-' || tk.v === '+')) { pos++; const x = parseFactor(); if (!x) return null; return tk.v === '-' ? { t: 'neg', x } : x; }
+    if (tk.t === 'num') { pos++; return { t: 'num', v: tk.v }; }
+    if (tk.t === 'tag') { pos++; return { t: 'tag', v: tk.v }; }
+    if (tk.t === 'lp') {
+      pos++;
+      const x = parseExpr(); if (!x) return null;
+      if (!peek() || peek().t !== 'rp') { errMsg = '括弧が閉じていません'; return null; }
+      pos++; return x;
+    }
+    return null;
+  }
+  const left = parseExpr();
+  if (!left) return { error: errMsg || '式が不正です' };
+  const cmpTok = peek();
+  if (!cmpTok || cmpTok.t !== 'cmp') return { error: '比較演算子（>、>=、<、<=、==）が必要です' };
+  pos++;
+  const right = parseExpr();
+  if (!right) return { error: errMsg || '式が不正です' };
+  if (pos !== toks.length) return { error: '式の終わりが不正です' };
+  const rightConst = astHasTag(right) ? null : evalAst(right, () => null);
+  return { left, cmp: cmpTok.v, right, rightConst };
+}
+function astHasTag(node) {
+  if (!node) return false;
+  if (node.t === 'tag') return true;
+  if (node.t === 'neg') return astHasTag(node.x);
+  if (node.t === 'bin') return astHasTag(node.l) || astHasTag(node.r);
+  return false;
+}
+/* evaluate an AST with resolve(tag) -> number|null. Returns null when any
+   operand cannot be evaluated (missing tag value, division by zero). */
+function evalAst(node, resolve) {
+  if (!node) return null;
+  if (node.t === 'num') return node.v;
+  if (node.t === 'tag') { const v = resolve(node.v); return (v == null || !Number.isFinite(v)) ? null : v; }
+  if (node.t === 'neg') { const v = evalAst(node.x, resolve); return v === null ? null : -v; }
+  const l = evalAst(node.l, resolve), r = evalAst(node.r, resolve);
+  if (l === null || r === null) return null;
+  if (node.op === '+') return l + r;
+  if (node.op === '-') return l - r;
+  if (node.op === '*') return l * r;
+  if (node.op === '/') return r === 0 ? null : l / r;
+  return null;
+}
+function cmpValues(l, op, r) {
+  return op === '>' ? l > r : op === '>=' ? l >= r : op === '<' ? l < r : op === '<=' ? l <= r : l === r;
+}
 function evalThreshold(dash, panel, thr) {
-  if (!thr.terms.length) return null;
-  let total = 0, periodKey = '';
-  for (const t of thr.terms) {
-    const sr = panel.series.find(s => s.id === t.seriesId);
-    if (!sr) continue;
+  const parsed = parseFormula(thr.formula || '', panelTagSet(panel));
+  if (!parsed || parsed.error) return null;
+  let periodKey = '';
+  const resolve = tag => {
+    const sr = panel.series.find(s => s.tag === tag);
+    if (!sr) return null;
     const r = seriesWindowValue(dash, sr, thr);
     if (!r) return null;
-    total += r.value * num(t.coef);
     if (r.periodKey > periodKey) periodKey = r.periodKey;
-  }
-  const cmp = { '>': total > thr.value, '≧': total >= thr.value, '<': total < thr.value, '≦': total <= thr.value };
-  return { current: total, exceeded: !!cmp[thr.op], periodKey };
+    return r.value;
+  };
+  const lv = evalAst(parsed.left, resolve);
+  if (lv === null) return null;
+  const rv = evalAst(parsed.right, resolve);
+  if (rv === null) return null;
+  return { current: lv, exceeded: cmpValues(lv, parsed.cmp, rv), periodKey };
 }
 function periodSuffix(thr) {
   const aggName = (AGGS.find(a => a[0] === thr.agg) || [])[1] || '';
@@ -195,12 +357,7 @@ function periodSuffix(thr) {
   return '';
 }
 function exprText(panel, thr) {
-  const parts = thr.terms.map(t => {
-    const sr = panel.series.find(s => s.id === t.seriesId);
-    const nm = sr ? sr.name : '?';
-    return num(t.coef) === 1 ? nm : nm + ' ×' + fmtNum(num(t.coef));
-  });
-  return parts.join(' + ') + periodSuffix(thr) + ' ' + thr.op + ' ' + fmtNum(num(thr.value));
+  return String(thr.formula || '') + periodSuffix(thr);
 }
 function fmtDateTime(d) { return d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 function checkNotifications() {
@@ -238,47 +395,56 @@ function periodSoFarValue(series, periodUnit, endD, agg) {
   }
   return aggValues(vals, agg);
 }
-/* expression line values aligned to slotKeys (time-series): [{key, value}] (missing slots filled with 0).
-   month/year thresholds plot the within-period aggregate accumulated from the period
-   start up to each slot, resetting at every period boundary. */
-function exprBuckets(dash, panel, thr, slotKeys) {
-  const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
-  if (!per.length || !slotKeys || !slotKeys.length) return null;
+/* per-tag values of every series in the panel, aligned to slotKeys, under a
+   threshold's period setting: Map tag -> [number|null] (null = no value at
+   that slot yet, e.g. before the first point of a month/year period).
+   month/year uses the within-period aggregate accumulated from the period
+   start up to each slot, resetting at every period boundary; days uses a
+   rolling window ending at each slot; no period uses the aligned buckets. */
+function thrSlotArrays(dash, panel, thr, slotKeys) {
   const period = thrPeriod(thr);
-  if (period === 'month' || period === 'year') {
-    const unit = period;
-    return slotKeys.map(k => {
-      const endD = bucketEnd(k, dash.unit);
-      let total = 0;
-      thr.terms.forEach((t, i) => {
-        const sr = per[i]; if (!sr) return;
-        const v = periodSoFarValue(sr, unit, endD, thr.agg);
-        if (v !== null) total += v * num(t.coef);
-      });
-      return { key: k, value: total };
-    });
-  }
-  if (period === 'days') {
-    /* rolling window of raw points ending at each slot's bucket end */
-    return slotKeys.map(k => {
-      let total = 0;
-      thr.terms.forEach((t, i) => {
-        const sr = per[i]; if (!sr) return;
+  const map = new Map();
+  for (const sr of panel.series) {
+    if (!sr.tag) continue;
+    let arr;
+    if (period === 'month' || period === 'year') {
+      arr = slotKeys.map(k => periodSoFarValue(sr, period, bucketEnd(k, dash.unit), thr.agg));
+    } else if (period === 'days') {
+      arr = slotKeys.map(k => {
         const endD = bucketEnd(k, dash.unit);
         const from = new Date(endD.getTime() - Number(thr.days || 7) * 86400000);
         const vals = sr.points.map(pt => ({ d: pdate(pt.at), v: num(pt.value) })).filter(x => x.d && x.d > from && x.d <= endD).map(x => x.v);
-        const v = aggValues(vals, thr.agg);
-        if (v !== null) total += v * num(t.coef);
+        return aggValues(vals, thr.agg);
       });
-      return { key: k, value: total };
-    });
+    } else {
+      arr = alignToSlots(seriesBuckets(dash, sr), slotKeys, sr.cumulative).map(b => b.value);
+    }
+    map.set(sr.tag, arr);
   }
-  const aligned = per.map(sr => alignToSlots(seriesBuckets(dash, sr), slotKeys, sr.cumulative));
-  return slotKeys.map((k, i) => {
-    let total = 0;
-    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i].value != null) total += a[i].value * num(t.coef); });
-    return { key: k, value: total };
-  });
+  return map;
+}
+/* evaluate both sides of a parsed formula at every index of per-tag arrays.
+   A tag with no value at an index counts as 0 for line drawing (as the old
+   term lines did); a slot whose expression cannot be evaluated (e.g.
+   division by zero) stays null and breaks the line. */
+function formulaSides(arrays, parsed, count) {
+  const left = [], right = parsed.rightConst === null ? [] : null;
+  for (let i = 0; i < count; i++) {
+    const resolve = tag => {
+      const a = arrays.get(tag);
+      if (!a) return null;
+      const v = a[i];
+      return v == null ? 0 : v;
+    };
+    left.push(evalAst(parsed.left, resolve));
+    if (right) right.push(evalAst(parsed.right, resolve));
+  }
+  if (!left.some(v => v !== null)) return null;
+  return { left: left.map(v => ({ value: v })), right: right ? right.map(v => ({ value: v })) : null };
+}
+function exprSlotSides(dash, panel, thr, parsed, slotKeys) {
+  if (!parsed || parsed.error || !slotKeys || !slotKeys.length) return null;
+  return formulaSides(thrSlotArrays(dash, panel, thr, slotKeys), parsed, slotKeys.length);
 }
 function bucketEnd(key, unit) {
   if (unit === 'minute') return new Date(key.replace(' ', 'T') + ':59');
@@ -347,47 +513,36 @@ function intervalSeriesValues(dash, series, startMs, width, count) {
     return v;
   });
 }
-function exprIntervalValues(dash, panel, thr, startMs, width, count) {
-  const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
-  if (!per.length) return null;
+/* per-tag values over equal-width intervals (the >60-bucket mode), under a
+   threshold's period setting: Map tag -> [number|null] */
+function thrIntervalArrays(dash, panel, thr, startMs, width, count) {
   const period = thrPeriod(thr);
-  if (period === 'month' || period === 'year') {
-    /* within-period aggregate accumulated up to each interval's end (the period is
-       the one containing the interval's last instant), resetting at period boundaries */
-    const unit = period;
-    return Array.from({ length: count }, (_, i) => {
-      const endMs = startMs + (i + 1) * width;
-      const endD = new Date(endMs - 1);
-      let total = 0;
-      thr.terms.forEach((t, ti) => {
-        const sr = per[ti]; if (!sr) return;
-        const v = periodSoFarValue(sr, unit, endD, thr.agg);
-        if (v !== null) total += v * num(t.coef);
-      });
-      return total;
-    });
-  }
-  if (period === 'days') {
-    /* rolling window of raw points ending at each interval end */
-    return Array.from({ length: count }, (_, i) => {
-      const endMs = startMs + (i + 1) * width;
-      let total = 0;
-      thr.terms.forEach((t, ti) => {
-        const sr = per[ti]; if (!sr) return;
+  const map = new Map();
+  for (const sr of panel.series) {
+    if (!sr.tag) continue;
+    let arr;
+    if (period === 'month' || period === 'year') {
+      /* within-period aggregate accumulated up to each interval's end (the period is
+         the one containing the interval's last instant), resetting at period boundaries */
+      arr = Array.from({ length: count }, (_, i) => periodSoFarValue(sr, period, new Date(startMs + (i + 1) * width - 1), thr.agg));
+    } else if (period === 'days') {
+      /* rolling window of raw points ending at each interval end */
+      arr = Array.from({ length: count }, (_, i) => {
+        const endMs = startMs + (i + 1) * width;
         const from = endMs - Number(thr.days || 7) * 86400000;
         const vals = sr.points.map(pt => ({ d: pdate(pt.at), v: num(pt.value) })).filter(x => x.d && x.d.getTime() > from && x.d.getTime() <= endMs).map(x => x.v);
-        const v = aggValues(vals, thr.agg);
-        if (v !== null) total += v * num(t.coef);
+        return aggValues(vals, thr.agg);
       });
-      return total;
-    });
+    } else {
+      arr = intervalSeriesValues(dash, sr, startMs, width, count);
+    }
+    map.set(sr.tag, arr);
   }
-  const aligned = per.map(sr => intervalSeriesValues(dash, sr, startMs, width, count));
-  return Array.from({ length: count }, (_, i) => {
-    let total = 0;
-    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i] != null) total += a[i] * num(t.coef); });
-    return total;
-  });
+  return map;
+}
+function exprIntervalSides(dash, panel, thr, parsed, startMs, width, count) {
+  if (!parsed || parsed.error) return null;
+  return formulaSides(thrIntervalArrays(dash, panel, thr, startMs, width, count), parsed, count);
 }
 function fmtIntervalLabel(d, spanMs) {
   const y = d.getFullYear(), mo = pad(d.getMonth() + 1), dd = pad(d.getDate()), h = pad(d.getHours()), mi = pad(d.getMinutes());
@@ -440,12 +595,17 @@ function tsChart(dash, panel) {
     if (startD && endD && startD > endD) { startD = null; endD = null; }
   }
   const unitKeys = (startD && endD) ? enumerateSlotKeys(startD, endD, dash.unit) : null;
+  const tagSet = panelTagSet(panel);
+  const thrParsed = new Map(panel.thresholds.map(thr => [thr.id, parseFormula(thr.formula || '', tagSet)]));
   let labels = [], perSeries = lineBar.map(() => []), exprs = [];
   if (unitKeys && unitKeys.length <= SLOT_LIMIT) {
     /* one slot per aggregation-unit bucket */
     labels = unitKeys.map(k => bucketLabel(k, dash.unit));
     perSeries = lineBar.map((sr, si) => alignToSlots(rawBuckets[si], unitKeys, sr.cumulative));
-    exprs = panel.thresholds.map(thr => ({ thr, pts: exprBuckets(dash, panel, thr, unitKeys) })).filter(x => x.pts && x.pts.some(p => p.value != null));
+    exprs = panel.thresholds.map(thr => {
+      const sides = exprSlotSides(dash, panel, thr, thrParsed.get(thr.id), unitKeys);
+      return sides ? { thr, left: sides.left, right: sides.right } : null;
+    }).filter(Boolean);
   } else if (startD && endD) {
     /* too many unit buckets: split the whole range into SLOT_LIMIT equal intervals */
     const startMs = bucketStart(bucketKey(startD, dash.unit), dash.unit).getTime();
@@ -455,14 +615,20 @@ function tsChart(dash, panel) {
     labels = Array.from({ length: SLOT_LIMIT }, (_, i) => fmtIntervalLabel(new Date(startMs + i * width), spanMs));
     perSeries = lineBar.map(sr => intervalSeriesValues(dash, sr, startMs, width, SLOT_LIMIT).map(v => ({ value: v })));
     exprs = panel.thresholds.map(thr => {
-      const vals = exprIntervalValues(dash, panel, thr, startMs, width, SLOT_LIMIT);
-      return { thr, pts: vals ? vals.map(v => ({ value: v })) : null };
-    }).filter(x => x.pts && x.pts.some(p => p.value != null));
+      const sides = exprIntervalSides(dash, panel, thr, thrParsed.get(thr.id), startMs, width, SLOT_LIMIT);
+      return sides ? { thr, left: sides.left, right: sides.right } : null;
+    }).filter(Boolean);
   }
   let maxV = 0;
   perSeries.forEach(bs => bs.forEach(b => { if (b.value != null && b.value > maxV) maxV = b.value; }));
-  exprs.forEach(x => x.pts.forEach(p => { if (p.value != null && p.value > maxV) maxV = p.value; }));
-  panel.thresholds.forEach(thr => { if (num(thr.value) > maxV) maxV = num(thr.value); });
+  exprs.forEach(x => {
+    x.left.forEach(p => { if (p.value != null && p.value > maxV) maxV = p.value; });
+    if (x.right) x.right.forEach(p => { if (p.value != null && p.value > maxV) maxV = p.value; });
+  });
+  panel.thresholds.forEach(thr => {
+    const p = thrParsed.get(thr.id);
+    if (p && !p.error && p.rightConst !== null && p.rightConst > maxV) maxV = p.rightConst;
+  });
   const scale = yScale(maxV);
   const iw = CW - PL - PR, ih = CH - PT - PB;
   const slotW = labels.length ? iw / labels.length : iw;
@@ -497,23 +663,30 @@ function tsChart(dash, panel) {
     });
     flush();
   });
-  /* threshold lines */
+  /* threshold lines: a horizontal line only when the formula's right side is
+     a plain number; when the right side uses tags it is drawn as a line too */
   for (const thr of panel.thresholds) {
-    const y = Y(num(thr.value));
+    const p = thrParsed.get(thr.id);
+    if (!p || p.error || p.rightConst === null) continue;
+    const y = Y(p.rightConst);
     s += '<line class="thr-line" x1="' + PL + '" y1="' + y + '" x2="' + (CW - PR) + '" y2="' + y + '"/>';
     s += '<text class="thr-label" x="' + (CW - PR) + '" y="' + (y - 5) + '" text-anchor="end">' + esc(thr.name) + '</text>';
   }
   for (const x of exprs) {
-    let seg = [];
-    const flush = () => {
-      if (seg.length > 1) s += '<polyline class="expr-line" points="' + seg.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
-      seg = [];
+    const drawLine = (pts, cls) => {
+      let seg = [];
+      const flush = () => {
+        if (seg.length > 1) s += '<polyline class="' + cls + '" points="' + seg.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+        seg = [];
+      };
+      pts.forEach((p, i) => {
+        if (p.value == null) { flush(); return; }
+        seg.push([X(i), Y(p.value)]);
+      });
+      flush();
     };
-    x.pts.forEach((p, i) => {
-      if (p.value == null) { flush(); return; }
-      seg.push([X(i), Y(p.value)]);
-    });
-    flush();
+    drawLine(x.left, 'expr-line');
+    if (x.right) drawLine(x.right, 'expr-line rhs');
   }
   /* x labels: thinned out so they never overflow */
   s += '<g class="axis">';
@@ -797,6 +970,7 @@ function panelEditHTML(dash, panel) {
 function seriesEditHTML(dash, panel, sr) {
   let h = '<div class="series-block" data-series="' + sr.id + '"><div class="phead">' +
     '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
+    (sr.tag ? '<span class="tag-chip" title="計算式で使うタグ">' + esc(sr.tag) + '</span>' : '') +
     '<button class="tool-btn" data-act="series-up" data-id="' + sr.id + '">' + ICONS.chevUp + '</button>' +
     '<button class="tool-btn" data-act="series-down" data-id="' + sr.id + '">' + ICONS.chevDown + '</button>' +
     '<button class="tool-btn" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
@@ -820,19 +994,13 @@ function seriesEditHTML(dash, panel, sr) {
   return h + '</div></div>';
 }
 function thrEditHTML(panel, thr) {
-  const seriesOpts = panel.series.map(s => [s.id, s.name]);
   let h = '<div class="thr-item" data-thr="' + thr.id + '"><div class="row">' +
     '<input type="text" data-tfield="name" data-tid="' + thr.id + '" value="' + esc(thr.name) + '" style="flex:1;min-width:120px;">' +
     '<button class="tool-btn danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
-  thr.terms.forEach((t, i) => {
-    h += '<div class="term-row"><select data-termfield="seriesId" data-tid="' + thr.id + '" data-ti="' + i + '">' + optList(seriesOpts, t.seriesId) + '</select>' +
-      '<span>×</span><input type="number" step="any" data-termfield="coef" data-tid="' + thr.id + '" data-ti="' + i + '" value="' + esc(t.coef) + '">' +
-      '<button class="tool-btn danger" data-act="del-term" data-tid="' + thr.id + '" data-ti="' + i + '">' + ICONS.x + '</button>' +
-      (i === thr.terms.length - 1 ? '<button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>' : '') + '</div>';
-  });
-  h += '<div class="row">' + (thr.terms.length ? '' : '<button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>') +
-    '<select data-tfield="op" data-tid="' + thr.id + '">' + OPS.map(o => '<option' + (o === thr.op ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>' +
-    '<input type="number" step="any" data-tfield="value" data-tid="' + thr.id + '" value="' + esc(thr.value) + '" style="width:96px;"></div>';
+  h += '<div class="row"><label>計算式</label>' +
+    '<input type="text" class="formula-input" data-tfield="formula" data-tid="' + thr.id + '" value="' + esc(thr.formula || '') + '" placeholder="(m1 + m2) >= 100" autocomplete="off" spellcheck="false"></div>';
+  const parsed = parseFormula(thr.formula || '', panelTagSet(panel));
+  if (parsed && parsed.error && String(thr.formula || '').trim()) h += '<div class="thr-error">' + esc(parsed.error) + '</div>';
   const tp = thrPeriod(thr);
   h += '<div class="row"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
     optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], tp) + '</select>';
@@ -883,13 +1051,15 @@ function addSeriesModal(panel) {
     '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="m-s-ok">追加</button></div>');
   document.getElementById('m-s-ok').addEventListener('click', () => {
     panel.kind = document.getElementById('m-s-kind').value;
-    panel.series.push(newSeries({
+    const ns = newSeries({
       name: document.getElementById('m-s-name').value.trim() || 'メトリクス',
       chart: document.getElementById('m-s-chart').value,
       unit: document.getElementById('m-s-unit').value.trim(),
       agg: document.getElementById('m-s-agg').value,
       cumulative: document.getElementById('m-s-cum').checked
-    }));
+    });
+    ns.tag = nextTag(panel);
+    panel.series.push(ns);
     save(); closeOverlays(); render();
   });
 }
@@ -1031,13 +1201,11 @@ document.addEventListener('click', e => {
     case 'set-colorset': { const f = findPanel(el.dataset.pid); if (f) { f.panel.colorSet = Number(el.dataset.v); save(); render(); } break; }
     case 'add-series': { const f = findPanel(el.dataset.pid); if (f) addSeriesModal(f.panel); break; }
     case 'series-up': case 'series-down': { const f = findSeries(id); if (f) { const i = f.panel.series.findIndex(s => s.id === id); move(f.panel.series, i, act === 'series-up' ? -1 : 1); save(); render(); } break; }
-    case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); save(); render(); } break; }
+    case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.tag = nextTag(f.panel); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); save(); render(); } break; }
     case 'del-series': { const f = findSeries(id); if (f) confirmModal('メトリクス「' + f.series.name + '」を削除しますか？', '削除する', () => { f.panel.series = f.panel.series.filter(s => s.id !== id); save(); render(); }); break; }
     case 'del-point': { const f = findSeries(el.dataset.sid); if (f) { f.series.points = f.series.points.filter(p => p.id !== id); save(); checkNotifications(); render(); } break; }
     case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { f.panel.thresholds.push(newThreshold(f.panel)); save(); render(); } break; }
     case 'del-thr': { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); save(); render(); break; }
-    case 'add-term': { const f = thrOwner(el.dataset.tid); if (f && f.panel.series.length) { f.thr.terms.push({ seriesId: f.panel.series[0].id, coef: 1 }); save(); render(); } break; }
-    case 'del-term': { const f = thrOwner(el.dataset.tid); if (f) { f.thr.terms.splice(Number(el.dataset.ti), 1); save(); render(); } break; }
     case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } else { installGuide(); } break;
     case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
     case 'reload': location.reload(); break;
@@ -1073,15 +1241,9 @@ document.addEventListener('change', e => {
   if (el.dataset.tfield) {
     const f = thrOwner(el.dataset.tid); if (!f) return;
     const k = el.dataset.tfield;
-    if (k === 'value' || k === 'days') f.thr[k] = num(el.value);
+    if (k === 'days') f.thr[k] = num(el.value);
     else f.thr[k] = el.value;
     save(); checkNotifications(); render(); return;
-  }
-  if (el.dataset.termfield) {
-    const f = thrOwner(el.dataset.tid); if (!f) return;
-    const t = f.thr.terms[Number(el.dataset.ti)]; if (!t) return;
-    if (el.dataset.termfield === 'coef') t.coef = num(el.value); else t.seriesId = el.value;
-    save(); checkNotifications(); render();
   }
 });
 document.addEventListener('keydown', e => {
@@ -1089,6 +1251,9 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------------- init ---------------- */
+/* persist load-time normalization at once (metric tags, threshold period
+   canonicalization, legacy threshold -> formula migration) */
+save();
 applyTheme();
 if (!curDash()) view = 'list';
 checkNotifications();
