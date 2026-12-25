@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.13 */
+/* なんでも統計 静的版 v1.14 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.13';
+const APP_VERSION = 'v1.14';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -925,9 +925,10 @@ function renderNotifications() {
   let h = '<div class="sect">';
   for (const n of state.notifications) {
     const d = pdate(n.at);
-    h += '<div class="notif" data-act="open-notif" data-id="' + n.id + '" role="button"><div class="nt">' + (d ? fmtDateTime(d) : '') + '</div>' +
+    h += '<div class="notif-wrap"><div class="notif-del">' + ICONS.trash + '<span>削除</span></div>' +
+      '<div class="notif" data-act="open-notif" data-id="' + n.id + '" role="button"><div class="nt">' + (d ? fmtDateTime(d) : '') + '</div>' +
       '<div class="nx">' + esc(n.dashboardName) + ' ・ ' + esc(n.panelName) + '</div>' +
-      '<div class="nx">' + esc(n.expr) + '（現在 ' + fmtNum(num(n.current)) + '）</div></div>';
+      '<div class="nx">' + esc(n.expr) + '（現在 ' + fmtNum(num(n.current)) + '）</div></div></div>';
   }
   $main.innerHTML = h + '</div>';
 }
@@ -958,6 +959,7 @@ function panelEditHTML(dash, panel) {
   h += '<div class="colorset-row">' + colors.map((set, i) =>
     '<button class="colorset-btn' + (panel.colorSet === i ? ' on' : '') + '" data-act="set-colorset" data-pid="' + panel.id + '" data-v="' + i + '">' +
     set.slice(0, 2).map(c => '<span class="dot" style="background:' + c + '"></span>').join('') + '</button>').join('') + '</div>';
+  h += '<div class="sec-label">メトリクス</div>';
   for (const sr of panel.series) h += seriesEditHTML(dash, panel, sr);
   h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">' + ICONS.plus + ' メトリクスを追加</button>';
   /* thresholds */
@@ -970,11 +972,12 @@ function panelEditHTML(dash, panel) {
 function seriesEditHTML(dash, panel, sr) {
   let h = '<div class="series-block" data-series="' + sr.id + '"><div class="phead">' +
     (sr.tag ? '<span class="tag-chip" title="計算式で使うタグ">' + esc(sr.tag) + '</span>' : '') +
-    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
-    '<button class="tool-btn" data-act="series-up" data-id="' + sr.id + '">' + ICONS.chevUp + '</button>' +
-    '<button class="tool-btn" data-act="series-down" data-id="' + sr.id + '">' + ICONS.chevDown + '</button>' +
-    '<button class="tool-btn" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
-    '<button class="tool-btn danger" data-act="del-series" data-id="' + sr.id + '">削除</button></div>';
+    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '"></div>' +
+    '<div class="act-row">' +
+    '<button class="tool-btn mini" data-act="series-up" data-id="' + sr.id + '">' + ICONS.chevUp + '</button>' +
+    '<button class="tool-btn mini" data-act="series-down" data-id="' + sr.id + '">' + ICONS.chevDown + '</button>' +
+    '<button class="tool-btn mini" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
+    '<button class="tool-btn mini danger" data-act="del-series" data-id="' + sr.id + '">削除</button></div>';
   h += '<div class="set-grid">' +
     '<label>グラフ<select data-sfield="chart" data-sid="' + sr.id + '">' + optList(CHARTS, sr.chart) + '</select></label>' +
     '<label>単位<input type="text" data-sfield="unit" data-sid="' + sr.id + '" value="' + esc(sr.unit) + '"></label>' +
@@ -982,7 +985,7 @@ function seriesEditHTML(dash, panel, sr) {
     '<label class="checkline"><input type="checkbox" data-sfield="cumulative" data-sid="' + sr.id + '"' + (sr.cumulative ? ' checked' : '') + '>累積</label></div>';
   /* data rows (edit screen only) */
   const pts = sr.points.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  h += '<div class="rows-box">';
+  h += '<div class="rows-head"><span>データ</span><span class="cnt">' + pts.length + '件</span></div><div class="rows-box">';
   for (const pt of pts) {
     h += '<div class="drow">' +
       (panel.kind === 'ts'
@@ -994,22 +997,22 @@ function seriesEditHTML(dash, panel, sr) {
   return h + '</div></div>';
 }
 function thrEditHTML(panel, thr) {
-  let h = '<div class="thr-item" data-thr="' + thr.id + '"><div class="row">' +
-    '<input type="text" data-tfield="name" data-tid="' + thr.id + '" value="' + esc(thr.name) + '" style="flex:1;min-width:120px;">' +
-    '<button class="tool-btn danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
-  h += '<div class="row"><label>計算式</label>' +
+  let h = '<div class="thr-item" data-thr="' + thr.id + '"><div class="trow trow-name">' +
+    '<input type="text" data-tfield="name" data-tid="' + thr.id + '" value="' + esc(thr.name) + '">' +
+    '<button class="tool-btn mini danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
+  h += '<div class="trow"><label>計算式</label>' +
     '<input type="text" class="formula-input" data-tfield="formula" data-tid="' + thr.id + '" value="' + esc(thr.formula || '') + '" placeholder="(m1 + m2) >= 100" autocomplete="off" spellcheck="false"></div>';
   const parsed = parseFormula(thr.formula || '', panelTagSet(panel));
   if (parsed && parsed.error && String(thr.formula || '').trim()) h += '<div class="thr-error">' + esc(parsed.error) + '</div>';
   const tp = thrPeriod(thr);
-  h += '<div class="row"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
-    optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], tp) + '</select>';
+  h += '<div class="trow"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
+    optList([['none', 'なし'], ['days', '過去N日'], ['month', '月ごと'], ['year', '年ごと']], tp) + '</select></div>';
   if (tp === 'days') {
-    h += '<select data-tfield="days" data-tid="' + thr.id + '">' + [7, 30, 90, 365].map(d => '<option value="' + d + '"' + (Number(thr.days) === d ? ' selected' : '') + '>' + d + '日</option>').join('') + '</select>' +
-      '<input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '" style="width:90px;">';
+    h += '<div class="trow"><label>日数</label><select data-tfield="days" data-tid="' + thr.id + '">' + [7, 30, 90, 365].map(d => '<option value="' + d + '"' + (Number(thr.days) === d ? ' selected' : '') + '>' + d + '日</option>').join('') + '</select>' +
+      '<input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '"></div>';
   }
-  if (tp !== 'none') h += '<label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select>';
-  return h + '</div></div>';
+  if (tp !== 'none') h += '<div class="trow"><label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select></div>';
+  return h + '</div>';
 }
 
 /* ---------------- modal / sheet ---------------- */
@@ -1149,10 +1152,68 @@ function installGuide() {
 
 /* ---------------- events ---------------- */
 function move(arr, i, dir) { const j = i + dir; if (j < 0 || j >= arr.length) return; const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+
+/* ---------------- notification swipe-to-delete ---------------- */
+/* Left swipe (touch or mouse drag) on a notification deletes it. A short
+   movement stays a tap (open-notif); vertical movement scrolls the page
+   (touch-action: pan-y keeps vertical panning native, and a mostly
+   vertical drag cancels the swipe). */
+const SWIPE_DELETE_DX = -80;
+let swipe = null;
+const swipeSuppress = { id: null, at: 0 };
+document.addEventListener('pointerdown', e => {
+  if (view !== 'notifications') return;
+  const el = e.target.closest ? e.target.closest('.notif') : null;
+  if (!el) return;
+  swipe = { el, id: el.dataset.id, pid: e.pointerId, startX: e.clientX, startY: e.clientY, dx: 0, active: false };
+});
+document.addEventListener('pointermove', e => {
+  if (!swipe || e.pointerId !== swipe.pid) return;
+  const dx = e.clientX - swipe.startX, dy = e.clientY - swipe.startY;
+  if (!swipe.active) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { swipe = null; return; }
+    if (dx > -8) return;
+    swipe.active = true;
+    swipe.el.classList.add('swiping');
+  }
+  swipe.dx = Math.min(0, dx);
+  swipe.el.style.transform = 'translateX(' + swipe.dx + 'px)';
+});
+function endSwipe(e) {
+  if (!swipe || e.pointerId !== swipe.pid) return;
+  const s = swipe; swipe = null;
+  const el = s.el;
+  el.classList.remove('swiping');
+  if (!s.active) return;
+  swipeSuppress.id = s.id; swipeSuppress.at = Date.now();
+  if (s.dx <= SWIPE_DELETE_DX) deleteNotif(el, s.id);
+  else {
+    el.classList.add('snap');
+    el.style.transform = '';
+    setTimeout(() => el.classList.remove('snap'), 300);
+  }
+}
+document.addEventListener('pointerup', endSwipe);
+document.addEventListener('pointercancel', endSwipe);
+function deleteNotif(el, id) {
+  const wrap = el.closest('.notif-wrap');
+  el.classList.add('snap');
+  el.style.transform = 'translateX(-110%)';
+  if (wrap) {
+    wrap.style.height = wrap.offsetHeight + 'px';
+    requestAnimationFrame(() => { wrap.classList.add('removing'); wrap.style.height = '0px'; });
+  }
+  setTimeout(() => {
+    state.notifications = state.notifications.filter(n => n.id !== id);
+    save(); render();
+  }, 280);
+}
 document.addEventListener('click', e => {
   if (e.target.classList && e.target.classList.contains('overlay')) { closeOverlays(); return; }
   const el = e.target.closest('[data-act]');
   if (!el) return;
+  /* a click synthesized right after a swipe on the same notification is not a tap */
+  if (el.dataset.act === 'open-notif' && swipeSuppress.id === el.dataset.id && Date.now() - swipeSuppress.at < 500) return;
   const act = el.dataset.act, id = el.dataset.id;
   const dash = curDash();
   switch (act) {
