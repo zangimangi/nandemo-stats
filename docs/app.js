@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.1 */
+/* なんでも統計 静的版 v1.2 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.1';
+const APP_VERSION = 'v1.2';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -552,7 +552,7 @@ function panelEditHTML(dash, panel) {
     '<button class="tool-btn danger" data-act="del-panel" data-id="' + panel.id + '">削除</button></div>';
   h += '<div class="colorset-row">' + colors.map((set, i) =>
     '<button class="colorset-btn' + (panel.colorSet === i ? ' on' : '') + '" data-act="set-colorset" data-pid="' + panel.id + '" data-v="' + i + '">' +
-    set.slice(0, 3).map(c => '<span class="dot" style="background:' + c + '"></span>').join('') + '</button>').join('') + '</div>';
+    set.slice(0, 2).map(c => '<span class="dot" style="background:' + c + '"></span>').join('') + '</button>').join('') + '</div>';
   for (const sr of panel.series) h += seriesEditHTML(dash, panel, sr);
   h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">＋ メトリクスを追加</button>';
   /* thresholds */
@@ -641,12 +641,14 @@ function addPanelModal(dash) {
 function addSeriesModal(panel) {
   openModal('<h3>メトリクスを追加</h3>' +
     '<label>名前<input type="text" id="m-s-name"></label>' +
+    '<label>種類<select id="m-s-kind"><option value="ts"' + (panel.kind === 'ts' ? ' selected' : '') + '>時系列</option><option value="cat"' + (panel.kind === 'cat' ? ' selected' : '') + '>カテゴリ</option></select></label>' +
     '<label>グラフ<select id="m-s-chart">' + optList(CHARTS, 'line') + '</select></label>' +
     '<div class="row"><label>単位<input type="text" id="m-s-unit"></label>' +
     '<label>集計方法<select id="m-s-agg">' + optList(AGGS, 'sum') + '</select></label></div>' +
     '<label class="checkline"><input type="checkbox" id="m-s-cum">累積</label>' +
     '<div class="row"><button class="btn" data-act="close-overlay">やめる</button><button class="btn primary" id="m-s-ok">追加</button></div>');
   document.getElementById('m-s-ok').addEventListener('click', () => {
+    panel.kind = document.getElementById('m-s-kind').value;
     panel.series.push(newSeries({
       name: document.getElementById('m-s-name').value.trim() || 'メトリクス',
       chart: document.getElementById('m-s-chart').value,
