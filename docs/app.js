@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.19 */
+/* なんでも統計 静的版 v1.20 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.19';
+const APP_VERSION = 'v1.20';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],

@@ -205,7 +205,7 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .sect{display:flex; flex-direction:column; gap:10px;}
 .sect .cap{color:var(--muted); font-size:14px; margin-top:6px;}
 .theme-row{display:flex; gap:8px;}
-.theme-row .chip{flex:1;}
+.theme-row .chip{flex:1; min-width:0; padding:7px 2px; white-space:nowrap;}
 .danger-btn{color:var(--danger);}
 .version{align-self:center; color:var(--muted); font-size:12px; margin-top:18px;}
 .notif-wrap{position:relative; border-radius:12px; overflow:hidden; flex:none;}
