@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.7 */
+/* なんでも統計 静的版 v1.8 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.7';
+const APP_VERSION = 'v1.8';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -571,12 +571,31 @@ const $main = document.getElementById('main');
 const $header = document.getElementById('header');
 const $sidebar = document.getElementById('sidebar');
 const $fab = document.getElementById('fab');
+/* Icons: Lucide line SVG, matching the Space version (viewBox 24, fill none,
+   stroke currentColor, strokeWidth 2, round caps/joins). No emoji/text glyphs. */
+function lucide(paths, size) {
+  return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+}
 const ICONS = {
-  menu: '<svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>',
-  dash: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>',
-  bell: '<svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h13S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>',
-  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.14-1.4l2.1-1.63-2-3.46-2.49 1a7 7 0 0 0-2.42-1.4L13.66 2.6h-3.32l-.39 2.51a7 7 0 0 0-2.42 1.4l-2.49-1-2 3.46 2.1 1.63A7 7 0 0 0 5 12c0 .48.05.94.14 1.4l-2.1 1.63 2 3.46 2.49-1a7 7 0 0 0 2.42 1.4l.39 2.51h3.32l.39-2.51a7 7 0 0 0 2.42-1.4l2.49 1 2-3.46-2.1-1.63c.09-.46.14-.92.14-1.4z"/></svg>',
-  pin: '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><line x1="12" y1="16" x2="12" y2="21" stroke="currentColor" stroke-width="2"/></svg>'
+  menu: lucide('<line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/>', 24),
+  dash: lucide('<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>', 24),
+  bell: lucide('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>', 24),
+  gear: lucide('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>', 24),
+  pin: '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M9 4h6l-1 7 3 3v2H7v-2l3-3-1-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><line x1="12" y1="16" x2="12" y2="21" stroke="currentColor" stroke-width="2"/></svg>',
+  pencil: lucide('<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/>', 20),
+  trash: lucide('<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>', 20),
+  chevUp: lucide('<path d="m18 15-6-6-6 6"/>', 16),
+  chevDown: lucide('<path d="m6 9 6 6 6-6"/>', 16),
+  chevDown20: lucide('<path d="m6 9 6 6 6-6"/>', 20),
+  plus: lucide('<path d="M5 12h14"/><path d="M12 5v14"/>', 16),
+  x: lucide('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 16),
+  pencil16: lucide('<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/>', 16),
+  check: lucide('<path d="M20 6 9 17l-5-5"/>', 16),
+  home: lucide('<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>', 20),
+  refresh: lucide('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>', 20),
+  monitor: lucide('<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>', 16),
+  sun: lucide('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', 16),
+  moon: lucide('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>', 16)
 };
 function renderSidebar() {
   const unread = state.notifications.filter(n => !n.read).length;
@@ -596,26 +615,38 @@ function renderHeader() {
   else if (view === 'notifications') title = '通知';
   else if (dash) title = dash.name;
   let h = '<div class="hrow"><h1>' + esc(title) + '</h1>';
-  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? '完了' : '編集') + '</button>';
+  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? ICONS.check + '完了' : ICONS.pencil16 + '編集') + '</button>';
   h += '</div>';
   if (view === 'dashboard' && dash) {
     h += '<div id="range-tab" class="' + (rangeOpen ? 'open' : '') + '">' +
-      '<button id="range-head" data-act="toggle-range"><span class="rt">集計範囲</span><span class="rv">' + esc(rangeText(dash)) + '</span><span class="chev">▾</span></button>' +
+      '<button id="range-head" data-act="toggle-range"><span class="rt">集計範囲</span><span class="rv">' + esc(rangeText(dash)) + '</span><span class="chev">' + ICONS.chevDown20 + '</span></button>' +
       '<div id="range-body"><div class="inner">' +
-      '<div class="row"><label>集計単位</label>' + UNITS.map(u => '<button class="chip' + (dash.unit === u[0] ? ' on' : '') + '" data-act="set-unit" data-v="' + u[0] + '">' + u[1] + '</button>').join('') + '</div>' +
+      '<div class="row unit-row"><label>集計単位</label><span class="unit-btns">' + UNITS.map(u => '<button class="chip' + (dash.unit === u[0] ? ' on' : '') + '" data-act="set-unit" data-v="' + u[0] + '">' + u[1] + '</button>').join('') + '</span></div>' +
       '<div class="row"><label>期間</label>' +
       '<button class="chip' + (dash.preset === 'all' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="all">全期間</button>' +
       '<button class="chip' + (dash.preset === '7' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="7">直近7日</button>' +
       '<button class="chip' + (dash.preset === '30' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="30">直近30日</button></div>' +
-      '<div class="row"><label>開始</label><input type="datetime-local" id="range-start" value="' + esc(dash.rangeStart || '') + '">' +
-      '<label>終了</label><input type="datetime-local" id="range-end" value="' + esc(dash.rangeEnd || '') + '">' +
-      '<button class="chip" data-act="clear-range">解除</button></div>' +
+      '<div class="row range-row"><label>開始</label><input type="datetime-local" id="range-start" value="' + esc(dash.rangeStart || '') + '"></div>' +
+      '<div class="row range-row"><label>終了</label><input type="datetime-local" id="range-end" value="' + esc(dash.rangeEnd || '') + '">' +
+      '<button class="chip clear-chip" data-act="clear-range">解除</button></div>' +
       '</div></div></div>';
   }
   $header.innerHTML = h;
   const rs = document.getElementById('range-start'), re = document.getElementById('range-end');
-  if (rs) rs.addEventListener('change', () => { dash.rangeStart = rs.value; save(); render(); });
-  if (re) re.addEventListener('change', () => { dash.rangeEnd = re.value; save(); render(); });
+  /* Do NOT rebuild the header on range input changes: render() replaces the
+     input element itself, which closes the native datetime picker mid-edit
+     (iOS fires change while the picker is still open). Update the summary
+     text in place and re-render only the main area. */
+  const onRange = () => {
+    dash.rangeStart = rs ? rs.value : '';
+    dash.rangeEnd = re ? re.value : '';
+    save();
+    const rv = $header.querySelector('#range-head .rv');
+    if (rv) rv.textContent = rangeText(dash);
+    renderMain();
+  };
+  if (rs) rs.addEventListener('change', onRange);
+  if (re) re.addEventListener('change', onRange);
 }
 function summaryHTML(dash, panel, series) {
   if (series.chart === 'pie') return '';
@@ -668,7 +699,7 @@ function panelViewHTML(dash, panel) {
 function renderDashboard() {
   const dash = curDash();
   if (!dash) { $main.innerHTML = ''; return; }
-  if (editMode) { $main.innerHTML = dash.panels.map(p => panelEditHTML(dash, p)).join('') + '<button class="add-dashed" data-act="add-panel">＋ パネルを追加</button>'; }
+  if (editMode) { $main.innerHTML = dash.panels.map(p => panelEditHTML(dash, p)).join('') + '<button class="add-dashed" data-act="add-panel">' + ICONS.plus + ' パネルを追加</button>'; }
   else $main.innerHTML = dash.panels.map(p => panelViewHTML(dash, p)).join('');
 }
 function renderList() {
@@ -678,22 +709,22 @@ function renderList() {
     h += '<div class="list-row" data-dash="' + d.id + '">' +
       '<button class="tool-btn pin' + (d.pinned ? ' on' : '') + '" data-act="pin" data-id="' + d.id + '" aria-label="ピン留め">' + ICONS.pin + '</button>' +
       '<button class="nm" data-act="open-dash" data-id="' + d.id + '">' + esc(d.name) + '</button>' +
-      '<button class="tool-btn" data-act="rename-dash" data-id="' + d.id + '">✎</button>' +
-      '<button class="tool-btn danger" data-act="del-dash" data-id="' + d.id + '">🗑</button></div>';
+      '<button class="tool-btn" data-act="rename-dash" data-id="' + d.id + '">' + ICONS.pencil + '</button>' +
+      '<button class="tool-btn danger" data-act="del-dash" data-id="' + d.id + '">' + ICONS.trash + '</button></div>';
   }
-  h += '<button class="add-dashed" data-act="add-dash">＋ ダッシュボードを追加</button></div>';
+  h += '<button class="add-dashed" data-act="add-dash">' + ICONS.plus + ' ダッシュボードを追加</button></div>';
   $main.innerHTML = h;
 }
 function renderSettings() {
   $main.innerHTML = '<div class="sect">' +
-    (isStandalone() ? '' : '<button class="big-btn" data-act="install">ホームに追加</button>') +
+    (isStandalone() ? '' : '<button class="big-btn" data-act="install">' + ICONS.home + 'ホームに追加</button>') +
     '<div class="cap">テーマ変更</div>' +
     '<div class="theme-row">' +
-    '<button class="chip' + (state.theme === 'system' ? ' on' : '') + '" data-act="theme" data-v="system">システム</button>' +
-    '<button class="chip' + (state.theme === 'light' ? ' on' : '') + '" data-act="theme" data-v="light">ライト</button>' +
-    '<button class="chip' + (state.theme === 'dark' ? ' on' : '') + '" data-act="theme" data-v="dark">ダーク</button></div>' +
-    '<button class="big-btn" data-act="reload">更新</button>' +
-    '<button class="big-btn danger-btn" data-act="wipe">すべてのデータを削除</button>' +
+    '<button class="chip' + (state.theme === 'system' ? ' on' : '') + '" data-act="theme" data-v="system">' + ICONS.monitor + 'システム</button>' +
+    '<button class="chip' + (state.theme === 'light' ? ' on' : '') + '" data-act="theme" data-v="light">' + ICONS.sun + 'ライト</button>' +
+    '<button class="chip' + (state.theme === 'dark' ? ' on' : '') + '" data-act="theme" data-v="dark">' + ICONS.moon + 'ダーク</button></div>' +
+    '<button class="big-btn" data-act="reload">' + ICONS.refresh + '更新</button>' +
+    '<button class="big-btn danger-btn" data-act="wipe">' + ICONS.trash + 'すべてのデータを削除</button>' +
     '<div class="version">なんでも統計 ' + APP_VERSION + '</div></div>';
 }
 function renderNotifications() {
@@ -706,9 +737,7 @@ function renderNotifications() {
   }
   $main.innerHTML = h + '</div>';
 }
-function render() {
-  renderSidebar();
-  renderHeader();
+function renderMain() {
   if (view === 'list') renderList();
   else if (view === 'settings') renderSettings();
   else if (view === 'notifications') renderNotifications();
@@ -717,6 +746,11 @@ function render() {
   $fab.hidden = !(view === 'dashboard' && dash && !editMode);
   bindTooltips();
 }
+function render() {
+  renderSidebar();
+  renderHeader();
+  renderMain();
+}
 
 /* ---------------- edit mode ---------------- */
 function optList(pairs, cur) { return pairs.map(p => '<option value="' + p[0] + '"' + (p[0] === cur ? ' selected' : '') + '>' + p[1] + '</option>').join(''); }
@@ -724,26 +758,26 @@ function panelEditHTML(dash, panel) {
   const colors = COLOR_SETS;
   let h = '<section class="panel" data-panel="' + panel.id + '"><div class="phead">' +
     '<input class="name-input" type="text" data-pfield="name" data-pid="' + panel.id + '" value="' + esc(panel.name) + '">' +
-    '<button class="tool-btn" data-act="panel-up" data-id="' + panel.id + '">↑</button>' +
-    '<button class="tool-btn" data-act="panel-down" data-id="' + panel.id + '">↓</button>' +
+    '<button class="tool-btn" data-act="panel-up" data-id="' + panel.id + '">' + ICONS.chevUp + '</button>' +
+    '<button class="tool-btn" data-act="panel-down" data-id="' + panel.id + '">' + ICONS.chevDown + '</button>' +
     '<button class="tool-btn danger" data-act="del-panel" data-id="' + panel.id + '">削除</button></div>';
   h += '<div class="colorset-row">' + colors.map((set, i) =>
     '<button class="colorset-btn' + (panel.colorSet === i ? ' on' : '') + '" data-act="set-colorset" data-pid="' + panel.id + '" data-v="' + i + '">' +
     set.slice(0, 2).map(c => '<span class="dot" style="background:' + c + '"></span>').join('') + '</button>').join('') + '</div>';
   for (const sr of panel.series) h += seriesEditHTML(dash, panel, sr);
-  h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">＋ メトリクスを追加</button>';
+  h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">' + ICONS.plus + ' メトリクスを追加</button>';
   /* thresholds */
   h += '<div class="thr-sec"><div class="thead"><span class="tt">閾値</span><span>通知</span>' +
     '<label class="switch"><input type="checkbox" data-pfield="notify" data-pid="' + panel.id + '"' + (panel.notify ? ' checked' : '') + '><span class="tr"></span></label></div>';
   for (const thr of panel.thresholds) h += thrEditHTML(panel, thr);
-  h += '<button class="add-dashed" data-act="add-thr" data-pid="' + panel.id + '">＋ 閾値を追加</button></div>';
+  h += '<button class="add-dashed" data-act="add-thr" data-pid="' + panel.id + '">' + ICONS.plus + ' 閾値を追加</button></div>';
   return h + '</section>';
 }
 function seriesEditHTML(dash, panel, sr) {
   let h = '<div class="series-block" data-series="' + sr.id + '"><div class="phead">' +
     '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
-    '<button class="tool-btn" data-act="series-up" data-id="' + sr.id + '">↑</button>' +
-    '<button class="tool-btn" data-act="series-down" data-id="' + sr.id + '">↓</button>' +
+    '<button class="tool-btn" data-act="series-up" data-id="' + sr.id + '">' + ICONS.chevUp + '</button>' +
+    '<button class="tool-btn" data-act="series-down" data-id="' + sr.id + '">' + ICONS.chevDown + '</button>' +
     '<button class="tool-btn" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
     '<button class="tool-btn danger" data-act="del-series" data-id="' + sr.id + '">削除</button></div>';
   h += '<div class="set-grid">' +
@@ -760,7 +794,7 @@ function seriesEditHTML(dash, panel, sr) {
         ? '<input type="datetime-local" data-ptfield="at" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.at) + '">'
         : '<input type="text" data-ptfield="at" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.at) + '">') +
       '<input type="number" step="any" data-ptfield="value" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.value) + '">' +
-      '<button class="del" data-act="del-point" data-sid="' + sr.id + '" data-id="' + pt.id + '">×</button></div>';
+      '<button class="del" data-act="del-point" data-sid="' + sr.id + '" data-id="' + pt.id + '">' + ICONS.x + '</button></div>';
   }
   return h + '</div></div>';
 }
@@ -772,9 +806,9 @@ function thrEditHTML(panel, thr) {
   thr.terms.forEach((t, i) => {
     h += '<div class="term-row"><select data-termfield="seriesId" data-tid="' + thr.id + '" data-ti="' + i + '">' + optList(seriesOpts, t.seriesId) + '</select>' +
       '<span>×</span><input type="number" step="any" data-termfield="coef" data-tid="' + thr.id + '" data-ti="' + i + '" value="' + esc(t.coef) + '">' +
-      '<button class="tool-btn danger" data-act="del-term" data-tid="' + thr.id + '" data-ti="' + i + '">×</button></div>';
+      '<button class="tool-btn danger" data-act="del-term" data-tid="' + thr.id + '" data-ti="' + i + '">' + ICONS.x + '</button></div>';
   });
-  h += '<div class="row"><button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">＋ 項</button>' +
+  h += '<div class="row"><button class="tool-btn" data-act="add-term" data-tid="' + thr.id + '">' + ICONS.plus + ' 項</button>' +
     '<select data-tfield="op" data-tid="' + thr.id + '">' + OPS.map(o => '<option' + (o === thr.op ? ' selected' : '') + '>' + o + '</option>').join('') + '</select>' +
     '<input type="number" step="any" data-tfield="value" data-tid="' + thr.id + '" value="' + esc(thr.value) + '" style="width:96px;"></div>';
   h += '<div class="row"><label>期間</label><select data-tfield="periodType" data-tid="' + thr.id + '">' +
@@ -864,6 +898,7 @@ function addDataSheet(dash) {
 
 /* ---------------- tooltip ---------------- */
 const $tip = document.getElementById('tooltip');
+let tipTimer = null;
 function showTip(x, y, data) {
   let h = '<div class="tt">' + esc(data.title) + '</div>';
   for (const it of data.items) h += '<div class="ti"><span class="dot" style="background:' + it.color + '"></span>' + esc(it.name) + '：' + fmtNum(num(it.value)) + '</div>';
@@ -871,15 +906,29 @@ function showTip(x, y, data) {
   const r = $tip.getBoundingClientRect();
   $tip.style.left = Math.min(x + 12, window.innerWidth - r.width - 8) + 'px';
   $tip.style.top = Math.max(8, y - r.height - 10) + 'px';
+  /* auto-dismiss after 3s; a new show resets the timer */
+  if (tipTimer) clearTimeout(tipTimer);
+  tipTimer = setTimeout(hideTip, 3000);
 }
-function hideTip() { $tip.hidden = true; }
+function hideTip() { if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; } $tip.hidden = true; }
+let tipTouchAt = 0, tipTouchX = 0, tipTouchY = 0;
 function bindTooltips() {
   document.querySelectorAll('[data-tip]').forEach(el => {
     const data = JSON.parse(el.getAttribute('data-tip'));
-    el.addEventListener('mousemove', e => showTip(e.clientX, e.clientY, data));
+    el.addEventListener('mousemove', e => {
+      /* compatibility mouse events after a tap fire at the touch point;
+         only a moved pointer counts as real mouse use */
+      if (Math.abs(e.clientX - tipTouchX) > 2 || Math.abs(e.clientY - tipTouchY) > 2) tipTouchAt = 0;
+      showTip(e.clientX, e.clientY, data);
+    });
     el.addEventListener('mouseenter', e => showTip(e.clientX, e.clientY, data));
-    el.addEventListener('mouseleave', hideTip);
-    el.addEventListener('touchstart', e => { const t = e.touches[0]; showTip(t.clientX, t.clientY, data); }, { passive: true });
+    el.addEventListener('mouseleave', () => {
+      /* after a touch, browsers synthesize mouseleave right after the tap;
+         ignore it and let the 3s auto-dismiss timer close the tooltip */
+      if (Date.now() - tipTouchAt < 3000) return;
+      hideTip();
+    });
+    el.addEventListener('touchstart', e => { const t = e.touches[0]; tipTouchAt = Date.now(); tipTouchX = t.clientX; tipTouchY = t.clientY; showTip(t.clientX, t.clientY, data); }, { passive: true });
   });
 }
 
@@ -895,7 +944,7 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferr
 function isStandalone() {
   return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
 }
-const SHARE_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;"><path d="M12 15V4"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg>';
+const SHARE_ICON = '<span style="display:inline-flex;vertical-align:-3px;">' + lucide('<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" x2="12" y1="2" y2="15"/>', 17) + '</span>';
 function installGuide() {
   openSheet('<h3>ホームに追加</h3>' +
     '<div class="steps">' +
