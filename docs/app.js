@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.5 */
+/* なんでも統計 静的版 v1.6 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.5';
+const APP_VERSION = 'v1.6';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -206,7 +206,7 @@ function checkNotifications() {
   }
   if (changed) save();
 }
-/* expression line values aligned to slotKeys (time-series, period none/days): [{key, value|null}] */
+/* expression line values aligned to slotKeys (time-series, period none/days): [{key, value}] (missing slots filled with 0) */
 function exprBuckets(dash, panel, thr, slotKeys) {
   if (thr.periodType === 'month' || thr.periodType === 'year') return null;
   const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
@@ -228,9 +228,9 @@ function exprBuckets(dash, panel, thr, slotKeys) {
   }
   const aligned = per.map(sr => alignToSlots(seriesBuckets(dash, sr), slotKeys, sr.cumulative));
   return slotKeys.map((k, i) => {
-    let total = 0, any = false;
-    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i].value != null) { total += a[i].value * num(t.coef); any = true; } });
-    return { key: k, value: any ? total : null };
+    let total = 0;
+    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i].value != null) total += a[i].value * num(t.coef); });
+    return { key: k, value: total };
   });
 }
 function bucketEnd(key, unit) {
@@ -269,14 +269,14 @@ function enumerateSlotKeys(startDate, endDate, unit) {
   }
   return keys;
 }
-/* align [{key,value}] buckets onto slotKeys: [{key, value|null}]. Missing slot -> null (gap), except cumulative series carry the last value forward. */
+/* align [{key,value}] buckets onto slotKeys: [{key, value}]. Missing slot -> 0 (filled, so lines connect through 0);
+   cumulative series treat a missing slot as +0, i.e. they keep the running total (0 before the first data slot). */
 function alignToSlots(buckets, slotKeys, cumulative) {
   const m = new Map(buckets.map(b => [b.key, b.value]));
-  let last = null, started = false;
+  let last = 0;
   return slotKeys.map(k => {
-    if (m.has(k)) { last = m.get(k); started = true; return { key: k, value: last }; }
-    if (cumulative && started) return { key: k, value: last };
-    return { key: k, value: null };
+    if (m.has(k)) { last = m.get(k); return { key: k, value: last }; }
+    return { key: k, value: cumulative ? last : 0 };
   });
 }
 /* when the unit buckets in the display range exceed SLOT_LIMIT, the range is split into
@@ -292,11 +292,11 @@ function intervalSeriesValues(dash, series, startMs, width, count) {
     if (idx >= count) idx = count - 1;
     per[idx].push(num(pt.value));
   }
-  let run = 0, started = false;
+  let run = 0;
   return per.map(vals => {
     const v = aggValues(vals, series.agg);
-    if (v === null) return (series.cumulative && started) ? run : null;
-    if (series.cumulative) { run += v; started = true; return run; }
+    if (v === null) return series.cumulative ? run : 0;
+    if (series.cumulative) { run += v; return run; }
     return v;
   });
 }
@@ -321,9 +321,9 @@ function exprIntervalValues(dash, panel, thr, startMs, width, count) {
   }
   const aligned = per.map(sr => intervalSeriesValues(dash, sr, startMs, width, count));
   return Array.from({ length: count }, (_, i) => {
-    let total = 0, any = false;
-    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i] != null) { total += a[i] * num(t.coef); any = true; } });
-    return any ? total : null;
+    let total = 0;
+    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i] != null) total += a[i] * num(t.coef); });
+    return total;
   });
 }
 function fmtIntervalLabel(d, spanMs) {
@@ -359,7 +359,8 @@ let chartSeq = 0;
    X axis: the display range is divided into equally spaced slots. Normally one slot per
    aggregation-unit bucket; if those exceed SLOT_LIMIT, the whole range is split into
    SLOT_LIMIT equal-width intervals and points are re-aggregated per interval.
-   Missing slots: line breaks (no interpolation), bars are skipped, cumulative series carry forward. */
+   Missing slots are treated as 0: lines connect through the 0 points, bars have zero height,
+   cumulative series add +0 and keep the running total. */
 function tsChart(dash, panel) {
   const colors = COLOR_SETS[panel.colorSet] || COLOR_SETS[0];
   const lineBar = panel.series.filter(s => s.chart !== 'pie');
@@ -407,7 +408,7 @@ function tsChart(dash, panel) {
   const unitLabel = (lineBar.find(s => s.unit) || {}).unit || '';
   let s = '<svg viewBox="0 0 ' + CW + ' ' + CH + '" role="img">';
   s += axisSVG(scale, unitLabel);
-  /* bars: only slots that have data */
+  /* bars: slots without data have value 0, so their rect has zero height (position only) */
   const barSeriesIdx = lineBar.map((s2, i) => s2.chart === 'bar' ? i : -1).filter(i => i >= 0);
   barSeriesIdx.forEach((si, bi) => {
     const bw = Math.min(26, (slotW * 0.7) / Math.max(barSeriesIdx.length, 1));
@@ -417,7 +418,7 @@ function tsChart(dash, panel) {
       s += '<rect x="' + x.toFixed(1) + '" y="' + Y(b.value).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, (PT + ih) - Y(b.value)).toFixed(1) + '" fill="' + colors[si % colors.length] + '"/>';
     });
   });
-  /* lines: split into segments at missing slots so the line breaks instead of interpolating */
+  /* lines: missing slots are filled with 0, so the polyline connects through the 0 points */
   lineBar.forEach((sr, si) => {
     if (sr.chart !== 'line') return;
     let seg = [];
