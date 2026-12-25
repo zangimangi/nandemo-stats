@@ -172,7 +172,8 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .theme-row .chip{flex:1;}
 .danger-btn{color:var(--danger);}
 .version{align-self:center; color:var(--muted); font-size:12px; margin-top:18px;}
-.notif{background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px;}
+.notif{background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px; cursor:pointer;}
+.panel.flash{border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); transition:border-color .3s, box-shadow .3s;}
 .notif .nt{font-size:14px; color:var(--muted);}
 .notif .nx{font-size:16px; margin-top:2px;}
 

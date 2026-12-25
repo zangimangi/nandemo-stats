@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.10 */
+/* なんでも統計 静的版 v1.11 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.10';
+const APP_VERSION = 'v1.11';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -215,6 +215,7 @@ function checkNotifications() {
         if (state.notifications.some(n => n.key === key)) continue;
         state.notifications.unshift({
           id: uid(), key, at: new Date().toISOString(),
+          dashboardId: dash.id, panelId: panel.id,
           dashboardName: dash.name, panelName: panel.name,
           expr: exprText(panel, thr), current: r.current, threshold: thr.name
         });
@@ -751,7 +752,7 @@ function renderNotifications() {
   let h = '<div class="sect">';
   for (const n of state.notifications) {
     const d = pdate(n.at);
-    h += '<div class="notif"><div class="nt">' + (d ? fmtDateTime(d) : '') + '</div>' +
+    h += '<div class="notif" data-act="open-notif" data-id="' + n.id + '" role="button"><div class="nt">' + (d ? fmtDateTime(d) : '') + '</div>' +
       '<div class="nx">' + esc(n.dashboardName) + ' ・ ' + esc(n.panelName) + '</div>' +
       '<div class="nx">' + esc(n.expr) + '（現在 ' + fmtNum(num(n.current)) + '）</div></div>';
   }
@@ -988,6 +989,21 @@ document.addEventListener('click', e => {
     case 'menu': sidebarOpen = !sidebarOpen; renderSidebar(); break;
     case 'go-list': view = 'list'; editMode = false; sidebarOpen = false; render(); break;
     case 'go-notif': view = 'notifications'; editMode = false; sidebarOpen = false; state.notifications.forEach(n => n.read = true); save(); render(); break;
+    case 'open-notif': {
+      const n = state.notifications.find(x => x.id === id);
+      if (!n) break;
+      /* resolve the target dashboard: by stored ID, falling back to a name
+         match for notifications recorded before IDs were stored */
+      const target = (n.dashboardId && state.dashboards.find(d => d.id === n.dashboardId)) || state.dashboards.find(d => d.name === n.dashboardName) || null;
+      if (!target) break;
+      state.currentId = target.id; view = 'dashboard'; editMode = false; sidebarOpen = false; save(); render();
+      const panel = (n.panelId && target.panels.find(p => p.id === n.panelId)) || target.panels.find(p => p.name === n.panelName) || null;
+      if (panel) {
+        const sec = document.querySelector('section.panel[data-panel="' + panel.id + '"]');
+        if (sec) { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); sec.classList.add('flash'); setTimeout(() => sec.classList.remove('flash'), 1600); }
+      }
+      break;
+    }
     case 'go-settings': view = 'settings'; editMode = false; sidebarOpen = false; render(); break;
     case 'toggle-edit': editMode = !editMode; render(); break;
     case 'toggle-range': rangeOpen = !rangeOpen; renderHeader(); break;
