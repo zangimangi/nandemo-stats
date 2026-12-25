@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.2 */
+/* なんでも統計 静的版 v1.3 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.2';
+const APP_VERSION = 'v1.3';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -207,17 +207,14 @@ function checkNotifications() {
   }
   if (changed) save();
 }
-/* expression line values per bucket (time-series, period none/days) */
-function exprBuckets(dash, panel, thr) {
+/* expression line values aligned to slotKeys (time-series, period none/days): [{key, value|null}] */
+function exprBuckets(dash, panel, thr, slotKeys) {
   if (thr.periodType === 'month' || thr.periodType === 'year') return null;
   const per = thr.terms.map(t => panel.series.find(s => s.id === t.seriesId)).filter(Boolean);
-  if (!per.length) return null;
-  const keySet = new Set();
-  const bucketVals = per.map(sr => { const m = new Map(seriesBuckets(dash, sr).map(b => [b.key, b.value])); m.forEach((v, k) => keySet.add(k)); return m; });
-  const keys = Array.from(keySet).sort();
+  if (!per.length || !slotKeys || !slotKeys.length) return null;
   if (thr.periodType === 'days') {
-    /* rolling window of raw points ending at each bucket end */
-    return keys.map(k => {
+    /* rolling window of raw points ending at each slot's bucket end */
+    return slotKeys.map(k => {
       let total = 0;
       thr.terms.forEach((t, i) => {
         const sr = per[i]; if (!sr) return;
@@ -230,10 +227,11 @@ function exprBuckets(dash, panel, thr) {
       return { key: k, value: total };
     });
   }
-  return keys.map(k => {
-    let total = 0;
-    thr.terms.forEach((t, i) => { const v = bucketVals[i].get(k); if (v != null) total += v * num(t.coef); });
-    return { key: k, value: total };
+  const aligned = per.map(sr => alignToSlots(seriesBuckets(dash, sr), slotKeys, sr.cumulative));
+  return slotKeys.map((k, i) => {
+    let total = 0, any = false;
+    thr.terms.forEach((t, ti) => { const a = aligned[ti]; if (a && a[i].value != null) { total += a[i].value * num(t.coef); any = true; } });
+    return { key: k, value: any ? total : null };
   });
 }
 function bucketEnd(key, unit) {
@@ -242,6 +240,45 @@ function bucketEnd(key, unit) {
   if (unit === 'day') return new Date(key + 'T23:59');
   if (unit === 'month') { const p = key.split('-'); return new Date(Number(p[0]), Number(p[1]), 0, 23, 59); }
   return new Date(key + '-12-31T23:59');
+}
+function bucketStart(key, unit) {
+  if (unit === 'minute') return new Date(key + ':00');
+  if (unit === 'hour') return new Date(key + ':00:00');
+  if (unit === 'day') return new Date(key + 'T00:00:00');
+  if (unit === 'month') return new Date(key + '-01T00:00:00');
+  return new Date(key + '-01-01T00:00:00');
+}
+function nextBucketDate(d, unit) {
+  const n = new Date(d.getTime());
+  if (unit === 'minute') n.setMinutes(n.getMinutes() + 1);
+  else if (unit === 'hour') n.setHours(n.getHours() + 1);
+  else if (unit === 'day') n.setDate(n.getDate() + 1);
+  else if (unit === 'month') n.setMonth(n.getMonth() + 1);
+  else n.setFullYear(n.getFullYear() + 1);
+  return n;
+}
+/* every bucket key from the bucket containing startDate through the bucket containing endDate, equally spaced by unit */
+const MAX_SLOTS = 5000;
+function enumerateSlotKeys(startDate, endDate, unit) {
+  const keys = [];
+  const lastKey = bucketKey(endDate, unit);
+  let cur = bucketStart(bucketKey(startDate, unit), unit);
+  while (bucketKey(cur, unit) <= lastKey) {
+    keys.push(bucketKey(cur, unit));
+    if (keys.length > MAX_SLOTS) return null; /* too many slots: caller falls back to data keys */
+    cur = nextBucketDate(cur, unit);
+  }
+  return keys;
+}
+/* align [{key,value}] buckets onto slotKeys: [{key, value|null}]. Missing slot -> null (gap), except cumulative series carry the last value forward. */
+function alignToSlots(buckets, slotKeys, cumulative) {
+  const m = new Map(buckets.map(b => [b.key, b.value]));
+  let last = null, started = false;
+  return slotKeys.map(k => {
+    if (m.has(k)) { last = m.get(k); started = true; return { key: k, value: last }; }
+    if (cumulative && started) return { key: k, value: last };
+    return { key: k, value: null };
+  });
 }
 
 /* ---------------- charts (SVG) ---------------- */
@@ -266,44 +303,64 @@ function axisSVG(scale, unitLabel) {
   return s + '</g>';
 }
 let chartSeq = 0;
-/* combined line/bar chart for a time-series panel */
+/* combined line/bar chart for a time-series panel.
+   X axis: every bucket in the display range is an equally spaced slot (unit = dash.unit).
+   Missing slots: line breaks (no interpolation), bars are skipped, cumulative series carry forward. */
 function tsChart(dash, panel) {
   const colors = COLOR_SETS[panel.colorSet] || COLOR_SETS[0];
   const lineBar = panel.series.filter(s => s.chart !== 'pie');
-  const perSeries = lineBar.map(s => seriesBuckets(dash, s));
-  const keySet = new Set();
-  perSeries.forEach(bs => bs.forEach(b => keySet.add(b.key)));
-  const keys = Array.from(keySet).sort();
-  const exprs = panel.thresholds.map(thr => ({ thr, pts: exprBuckets(dash, panel, thr) })).filter(x => x.pts && x.pts.length);
+  const rawBuckets = lineBar.map(s => seriesBuckets(dash, s));
+  const dataKeys = [];
+  rawBuckets.forEach(bs => bs.forEach(b => dataKeys.push(b.key)));
+  dataKeys.sort();
+  /* slot range: dashboard range if set, otherwise oldest..newest data bucket */
+  const r = rangeOf(dash);
+  let keys = null;
+  if (dataKeys.length || r.start || r.end) {
+    const startD = r.start || (dataKeys.length ? bucketStart(dataKeys[0], dash.unit) : null);
+    const endD = r.end || (dataKeys.length ? bucketEnd(dataKeys[dataKeys.length - 1], dash.unit) : null);
+    if (startD && endD && startD <= endD) keys = enumerateSlotKeys(startD, endD, dash.unit);
+  }
+  if (!keys) keys = Array.from(new Set(dataKeys)).sort(); /* fallback: data buckets only (also when slots exceed the cap) */
+  const perSeries = lineBar.map((sr, si) => alignToSlots(rawBuckets[si], keys, sr.cumulative));
+  const exprs = panel.thresholds.map(thr => ({ thr, pts: exprBuckets(dash, panel, thr, keys) })).filter(x => x.pts && x.pts.some(p => p.value != null));
   let maxV = 0;
-  perSeries.forEach(bs => bs.forEach(b => { if (b.value > maxV) maxV = b.value; }));
-  exprs.forEach(x => x.pts.forEach(p => { if (p.value > maxV) maxV = p.value; }));
+  perSeries.forEach(bs => bs.forEach(b => { if (b.value != null && b.value > maxV) maxV = b.value; }));
+  exprs.forEach(x => x.pts.forEach(p => { if (p.value != null && p.value > maxV) maxV = p.value; }));
   panel.thresholds.forEach(thr => { if (num(thr.value) > maxV) maxV = num(thr.value); });
   const scale = yScale(maxV);
   const iw = CW - PL - PR, ih = CH - PT - PB;
-  const X = i => keys.length <= 1 ? PL + iw / 2 : PL + (i / (keys.length - 1)) * iw;
+  const slotW = keys.length ? iw / keys.length : iw;
+  const X = i => PL + slotW * i + slotW / 2;
   const Y = v => PT + ih - (v / scale.top) * ih;
   const unitLabel = (lineBar.find(s => s.unit) || {}).unit || '';
   let s = '<svg viewBox="0 0 ' + CW + ' ' + CH + '" role="img">';
   s += axisSVG(scale, unitLabel);
-  /* bars */
+  /* bars: only slots that have data */
   const barSeriesIdx = lineBar.map((s2, i) => s2.chart === 'bar' ? i : -1).filter(i => i >= 0);
-  const slot = keys.length ? iw / Math.max(keys.length, 1) : iw;
   barSeriesIdx.forEach((si, bi) => {
-    const bw = Math.min(26, (slot * 0.7) / Math.max(barSeriesIdx.length, 1));
-    perSeries[si].forEach(b => {
-      const i = keys.indexOf(b.key);
-      const cx = keys.length <= 1 ? PL + iw / 2 : X(i);
-      const x = cx - (bw * barSeriesIdx.length) / 2 + bi * bw;
+    const bw = Math.min(26, (slotW * 0.7) / Math.max(barSeriesIdx.length, 1));
+    perSeries[si].forEach((b, i) => {
+      if (b.value == null) return;
+      const x = X(i) - (bw * barSeriesIdx.length) / 2 + bi * bw;
       s += '<rect x="' + x.toFixed(1) + '" y="' + Y(b.value).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, (PT + ih) - Y(b.value)).toFixed(1) + '" fill="' + colors[si % colors.length] + '"/>';
     });
   });
-  /* lines */
+  /* lines: split into segments at missing slots so the line breaks instead of interpolating */
   lineBar.forEach((sr, si) => {
     if (sr.chart !== 'line') return;
-    const pts = perSeries[si].map(b => [X(keys.indexOf(b.key)), Y(b.value)]);
-    if (pts.length > 1) s += '<polyline fill="none" stroke="' + colors[si % colors.length] + '" stroke-width="2.5" points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
-    pts.forEach(p => { s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.5" fill="' + colors[si % colors.length] + '"/>'; });
+    let seg = [];
+    const flush = () => {
+      if (seg.length > 1) s += '<polyline fill="none" stroke="' + colors[si % colors.length] + '" stroke-width="2.5" points="' + seg.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+      seg = [];
+    };
+    perSeries[si].forEach((b, i) => {
+      if (b.value == null) { flush(); return; }
+      const p = [X(i), Y(b.value)];
+      seg.push(p);
+      s += '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3.5" fill="' + colors[si % colors.length] + '"/>';
+    });
+    flush();
   });
   /* threshold lines */
   for (const thr of panel.thresholds) {
@@ -312,20 +369,26 @@ function tsChart(dash, panel) {
     s += '<text class="thr-label" x="' + (CW - PR) + '" y="' + (y - 5) + '" text-anchor="end">' + esc(thr.name) + '</text>';
   }
   for (const x of exprs) {
-    const pts = x.pts.map(p => [X(keys.indexOf(p.key)), Y(p.value)]);
-    if (pts.length > 1) s += '<polyline class="expr-line" points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+    let seg = [];
+    const flush = () => {
+      if (seg.length > 1) s += '<polyline class="expr-line" points="' + seg.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '"/>';
+      seg = [];
+    };
+    x.pts.forEach((p, i) => {
+      if (p.value == null) { flush(); return; }
+      seg.push([X(i), Y(p.value)]);
+    });
+    flush();
   }
-  /* x labels */
+  /* x labels: thinned out so they never overflow */
   s += '<g class="axis">';
   const stepL = Math.max(1, Math.ceil(keys.length / 6));
   keys.forEach((k, i) => { if (i % stepL === 0 || i === keys.length - 1) { const last = i === keys.length - 1 && keys.length > 1; s += '<text x="' + X(i) + '" y="' + (CH - 8) + '" text-anchor="' + (last ? 'end' : 'middle') + '">' + esc(bucketLabel(k, dash.unit)) + '</text>'; } });
   s += '</g>';
-  /* hover overlays */
+  /* hover overlays: one zone per slot */
   keys.forEach((k, i) => {
-    const items = lineBar.map((sr, si) => { const b = perSeries[si].find(b2 => b2.key === k); return b ? { name: sr.name, value: b.value, color: colors[si % colors.length] } : null; }).filter(Boolean);
-    const x0 = keys.length <= 1 ? PL : X(i) - (i > 0 ? (X(i) - X(i - 1)) / 2 : (keys.length > 1 ? (X(1) - X(0)) / 2 : iw / 2));
-    const x1 = keys.length <= 1 ? CW - PR : X(i) + (i < keys.length - 1 ? (X(i + 1) - X(i)) / 2 : (X(i) - X(i - 1)) / 2);
-    s += '<rect class="hover-zone" x="' + x0 + '" y="' + PT + '" width="' + Math.max(1, x1 - x0) + '" height="' + ih + '" fill="transparent" data-tip="' + esc(JSON.stringify({ title: bucketLabel(k, dash.unit), items })) + '"/>';
+    const items = lineBar.map((sr, si) => { const b = perSeries[si][i]; return b && b.value != null ? { name: sr.name, value: b.value, color: colors[si % colors.length] } : null; }).filter(Boolean);
+    s += '<rect class="hover-zone" x="' + (PL + slotW * i).toFixed(1) + '" y="' + PT + '" width="' + Math.max(1, slotW).toFixed(1) + '" height="' + ih + '" fill="transparent" data-tip="' + esc(JSON.stringify({ title: bucketLabel(k, dash.unit), items })) + '"/>';
   });
   s += '</svg>';
   const legend = lineBar.map((sr, si) => '<span class="li"><span class="dot" style="background:' + colors[si % colors.length] + '"></span>' + esc(sr.name) + '</span>').join('');
