@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.20 */
+/* なんでも統計 静的版 v1.21 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.20';
+const APP_VERSION = 'v1.21';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -35,14 +35,30 @@ let sidebarOpen = false;
 let deferredInstall = null;
 
 function emptyState() { return { dashboards: [], notifications: [], theme: 'system', currentId: null }; }
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return emptyState();
-    const s = JSON.parse(raw);
-    if (!s || !Array.isArray(s.dashboards)) return emptyState();
-    s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
-    s.theme = s.theme || 'system';
+/* Normalize a parsed state object (from localStorage or an imported backup
+   file). Returns null when the shape is not a nandemo-stats state at all;
+   missing optional arrays are filled in so a hand-edited or older file
+   cannot crash the render. */
+function normalizeState(s) {
+    if (!s || typeof s !== 'object' || !Array.isArray(s.dashboards)) return null;
+    for (const d of s.dashboards) {
+      if (!d || typeof d !== 'object') return null;
+      if (d.panels === undefined) d.panels = [];
+      if (!Array.isArray(d.panels)) return null;
+      for (const pn of d.panels) {
+        if (!pn || typeof pn !== 'object') return null;
+        if (pn.series === undefined) pn.series = [];
+        if (pn.thresholds === undefined) pn.thresholds = [];
+        if (!Array.isArray(pn.series) || !Array.isArray(pn.thresholds)) return null;
+        for (const sr of pn.series) {
+          if (!sr || typeof sr !== 'object') return null;
+          if (sr.points === undefined) sr.points = [];
+          if (!Array.isArray(sr.points)) return null;
+        }
+      }
+    }
+    s.notifications = Array.isArray(s.notifications) ? s.notifications.filter(n => n && typeof n === 'object') : [];
+    s.theme = ['system', 'light', 'dark'].includes(s.theme) ? s.theme : 'system';
     for (const d of s.dashboards) {
       /* v1.18: pin -> favorite migration; updatedAt drives the list order
          (last updated first). Legacy dashboards get 0 so their relative
@@ -56,6 +72,7 @@ function loadState() {
          change on reorder/delete afterwards */
       ensureTags(p);
       for (const t of (p.thresholds || [])) {
+        if (!t || typeof t !== 'object') continue;
         /* canonicalize stored threshold periods so loose/legacy values resolve
            to the period the user selected (see thrPeriod) */
         t.periodType = thrPeriod(t);
@@ -63,8 +80,50 @@ function loadState() {
         migrateThreshold(p, t);
       }
     }
+    if (!s.dashboards.some(d => d.id === s.currentId)) s.currentId = s.dashboards[0] ? s.dashboards[0].id : null;
     return s;
+}
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return emptyState();
+    return normalizeState(JSON.parse(raw)) || emptyState();
   } catch (e) { return emptyState(); }
+}
+/* ---------------- backup (JSON export / import) ---------------- */
+function exportBackup() {
+  const payload = { app: 'nandemo-stats', version: APP_VERSION, exportedAt: new Date().toISOString(), state };
+  const text = JSON.stringify(payload, null, 2);
+  const d = new Date();
+  const name = 'nandemo-stats-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.json';
+  /* In the installed (home-screen) app a blob download may go nowhere on
+     iOS, so hand the file to the share sheet there ("ファイルに保存"). */
+  if (isStandalone() && navigator.canShare && navigator.share) {
+    const file = new File([text], name, { type: 'application/json' });
+    if (navigator.canShare({ files: [file] })) { navigator.share({ files: [file] }).catch(() => {}); return; }
+  }
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function importBackupFile(file) {
+  file.text().then(text => {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+    /* accept both the wrapped export format and a raw state object */
+    const candidate = parsed && parsed.app === 'nandemo-stats' && parsed.state ? parsed.state : parsed;
+    const next = candidate ? normalizeState(JSON.parse(JSON.stringify(candidate))) : null;
+    if (!next) { openModal('<h3>読み込めませんでした</h3><div class="row"><button class="btn primary" data-act="close-overlay">閉じる</button></div>'); return; }
+    confirmModal('現在のデータを、ファイルの内容（ダッシュボード' + next.dashboards.length + '件）で置き換えますか？', '置き換える', () => {
+      state = next; editMode = false; freshThr.clear();
+      save(); applyTheme(); view = 'settings'; render();
+    });
+  }).catch(() => {
+    openModal('<h3>読み込めませんでした</h3><div class="row"><button class="btn primary" data-act="close-overlay">閉じる</button></div>');
+  });
 }
 function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
 /* mark a dashboard as updated now (list order is last-updated first) */
@@ -818,7 +877,9 @@ const ICONS = {
   refresh: lucide('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>', 20),
   monitor: lucide('<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>', 16),
   sun: lucide('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', 16),
-  moon: lucide('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>', 16)
+  moon: lucide('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>', 16),
+  download: lucide('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>', 20),
+  upload: lucide('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>', 20)
 };
 function renderSidebar() {
   const unread = state.notifications.filter(n => !n.read).length;
@@ -978,6 +1039,9 @@ function renderSettings() {
     '<button class="chip' + (state.theme === 'system' ? ' on' : '') + '" data-act="theme" data-v="system">' + ICONS.monitor + 'システム</button>' +
     '<button class="chip' + (state.theme === 'light' ? ' on' : '') + '" data-act="theme" data-v="light">' + ICONS.sun + 'ライト</button>' +
     '<button class="chip' + (state.theme === 'dark' ? ' on' : '') + '" data-act="theme" data-v="dark">' + ICONS.moon + 'ダーク</button></div>' +
+    '<button class="big-btn" data-act="export">' + ICONS.download + 'データを書き出す</button>' +
+    '<button class="big-btn" data-act="import">' + ICONS.upload + 'データを読み込む</button>' +
+    '<input type="file" id="import-file" accept="application/json,.json" hidden>' +
     '<button class="big-btn" data-act="reload">' + ICONS.refresh + '更新</button>' +
     '<button class="big-btn danger-btn" data-act="wipe">' + ICONS.trash + 'すべてのデータを削除</button>' +
     '<div class="version">なんでも統計 ' + APP_VERSION + '</div></div>';
@@ -1391,6 +1455,8 @@ document.addEventListener('click', e => {
     case 'del-thr': { const f = thrOwner(id); if (f) confirmModal('閾値「' + f.thr.name + '」を削除しますか？', '削除する', () => { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); touch(f.dash); save(); render(); }); break; }
     case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } else { installGuide(); } break;
     case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
+    case 'export': exportBackup(); break;
+    case 'import': { const f = document.getElementById('import-file'); if (f) f.click(); break; }
     case 'reload': location.reload(); break;
     case 'wipe': confirmModal('すべてのデータを削除しますか？', '削除する', () => { state.dashboards = []; state.notifications = []; state.currentId = null; editMode = false; save(); view = 'list'; render(); }); break;
     case 'close-overlay': closeOverlays(); break;
@@ -1401,6 +1467,7 @@ $fab.addEventListener('click', () => { const dash = curDash(); if (dash) addData
 
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.id === 'import-file') { if (el.files && el.files[0]) importBackupFile(el.files[0]); el.value = ''; return; }
   if (el.dataset.pfield) {
     const f = findPanel(el.dataset.pid); if (!f) return;
     if (el.dataset.pfield === 'name') f.panel.name = el.value.trim() || f.panel.name;
