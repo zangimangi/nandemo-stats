@@ -1,7 +1,7 @@
 'use strict';
-/* なんでも統計 静的版 v1.14 */
+/* なんでも統計 静的版 v1.16 */
 const STORE_KEY = 'nandemo-stats-v1';
-const APP_VERSION = 'v1.14';
+const APP_VERSION = 'v1.16';
 
 const COLOR_SETS = [
   ['#e8590c', '#1971c2', '#2f9e44', '#a61e4d', '#6741d9', '#0b7285'],
@@ -809,7 +809,7 @@ function renderHeader() {
   else if (view === 'notifications') title = '通知';
   else if (dash) title = dash.name;
   let h = '<div class="hrow"><h1>' + esc(title) + '</h1>';
-  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? ICONS.check + '完了' : ICONS.pencil16 + '編集') + '</button>';
+  if (view === 'dashboard' && dash) h += '<button class="hbtn' + (editMode ? ' primary' : '') + '" data-act="toggle-edit">' + (editMode ? ICONS.x + '閉じる' : ICONS.pencil16 + '編集') + '</button>';
   h += '</div>';
   if (view === 'dashboard' && dash) {
     h += '<div id="range-tab" class="' + (rangeOpen ? 'open' : '') + '">' +
@@ -949,19 +949,62 @@ function render() {
 
 /* ---------------- edit mode ---------------- */
 function optList(pairs, cur) { return pairs.map(p => '<option value="' + p[0] + '"' + (p[0] === cur ? ' selected' : '') + '>' + p[1] + '</option>').join(''); }
+/* collapsible detail sections in the edit screen (UI state only, never saved) */
+const uiOpen = { series: new Set(), thr: new Set() };
+function commaNum(v) { const s = fmtNum(v); const parts = s.split('.'); parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ','); return parts.join('.'); }
+function seriesSummary(sr) {
+  const chart = (CHARTS.find(c => c[0] === sr.chart) || [])[1] || sr.chart;
+  const agg = (AGGS.find(a => a[0] === sr.agg) || [])[1] || sr.agg;
+  const parts = [chart, sr.unit, agg];
+  if (sr.cumulative) parts.push('累積');
+  parts.push('データ' + sr.points.length + '件');
+  return parts.filter(Boolean).join(' ・ ');
+}
+function exprText(node, panel) {
+  if (!node) return '';
+  if (node.t === 'num') return commaNum(node.v);
+  if (node.t === 'tag') { const sr = panel.series.find(s => s.tag === node.v); return sr ? sr.name : node.v; }
+  if (node.t === 'neg') return '-' + exprText(node.x, panel);
+  if (node.t === 'bin') {
+    const op = { '+': '＋', '-': '－', '*': '×', '/': '÷' }[node.op] || node.op;
+    const L = node.l.t === 'bin' ? '（' + exprText(node.l, panel) + '）' : exprText(node.l, panel);
+    const R = node.r.t === 'bin' ? '（' + exprText(node.r, panel) + '）' : exprText(node.r, panel);
+    return L + op + R;
+  }
+  return '';
+}
+/* one-line natural-language summary of a threshold, shown while collapsed */
+function thrSummary(panel, thr) {
+  if (!String(thr.formula || '').trim()) return '計算式が未入力です';
+  const parsed = parseFormula(thr.formula || '', panelTagSet(panel));
+  if (!parsed || parsed.error) return '計算式を確認してください';
+  const tp = thrPeriod(thr);
+  const agg = (AGGS.find(a => a[0] === thr.agg) || [])[1] || '合算';
+  let period = '';
+  if (tp === 'days') period = '過去' + (thr.days || 7) + '日の';
+  else if (tp === 'month') period = '月ごとの';
+  else if (tp === 'year') period = '年ごとの';
+  const unit = parsed.left.t === 'tag' ? ((panel.series.find(s => s.tag === parsed.left.v) || {}).unit || '') : '';
+  const right = (parsed.rightConst != null ? commaNum(parsed.rightConst) : exprText(parsed.right, panel)) + unit;
+  const cmpWord = { '>': 'を超えたら', '>=': '以上になったら', '<': '未満になったら', '<=': '以下になったら', '==': 'になったら' }[parsed.cmp] || '';
+  const core = tp === 'none'
+    ? exprText(parsed.left, panel) + 'が' + right + cmpWord
+    : period + exprText(parsed.left, panel) + 'の' + agg + 'が' + right + cmpWord;
+  return core + (panel.notify ? '通知する' : '通知はオフ');
+}
 function panelEditHTML(dash, panel) {
   const colors = COLOR_SETS;
   let h = '<section class="panel" data-panel="' + panel.id + '"><div class="phead">' +
     '<input class="name-input" type="text" data-pfield="name" data-pid="' + panel.id + '" value="' + esc(panel.name) + '">' +
     '<button class="tool-btn" data-act="panel-up" data-id="' + panel.id + '">' + ICONS.chevUp + '</button>' +
     '<button class="tool-btn" data-act="panel-down" data-id="' + panel.id + '">' + ICONS.chevDown + '</button>' +
-    '<button class="tool-btn danger" data-act="del-panel" data-id="' + panel.id + '">削除</button></div>';
+    '<button class="tool-btn quiet danger" data-act="del-panel" data-id="' + panel.id + '">削除</button></div>';
   h += '<div class="colorset-row">' + colors.map((set, i) =>
     '<button class="colorset-btn' + (panel.colorSet === i ? ' on' : '') + '" data-act="set-colorset" data-pid="' + panel.id + '" data-v="' + i + '">' +
     set.slice(0, 2).map(c => '<span class="dot" style="background:' + c + '"></span>').join('') + '</button>').join('') + '</div>';
   h += '<div class="sec-label">メトリクス</div>';
   for (const sr of panel.series) h += seriesEditHTML(dash, panel, sr);
-  h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">' + ICONS.plus + ' メトリクスを追加</button>';
+  h += '<button class="add-dashed" data-act="add-series" data-pid="' + panel.id + '">' + ICONS.plus + ' 新しいメトリクスを追加</button>';
   /* thresholds */
   h += '<div class="thr-sec"><div class="thead"><span class="tt">閾値</span><span>通知</span>' +
     '<label class="switch"><input type="checkbox" data-pfield="notify" data-pid="' + panel.id + '"' + (panel.notify ? ' checked' : '') + '><span class="tr"></span></label></div>';
@@ -970,14 +1013,18 @@ function panelEditHTML(dash, panel) {
   return h + '</section>';
 }
 function seriesEditHTML(dash, panel, sr) {
-  let h = '<div class="series-block" data-series="' + sr.id + '"><div class="phead">' +
+  const open = uiOpen.series.has(sr.id);
+  let h = '<div class="series-block' + (open ? ' open' : '') + '" data-series="' + sr.id + '"><div class="phead">' +
     (sr.tag ? '<span class="tag-chip" title="計算式で使うタグ">' + esc(sr.tag) + '</span>' : '') +
-    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '"></div>' +
-    '<div class="act-row">' +
+    '<input class="name-input" type="text" data-sfield="name" data-sid="' + sr.id + '" value="' + esc(sr.name) + '">' +
+    '<button class="tool-btn mini toggle-btn" data-act="toggle-series" data-id="' + sr.id + '" aria-label="詳細を開閉">' + ICONS.chevDown + '</button></div>' +
+    '<div class="sum-line">' + esc(seriesSummary(sr)) + '</div>';
+  if (!open) return h + '</div>';
+  h += '<div class="series-body"><div class="act-row">' +
     '<button class="tool-btn mini" data-act="series-up" data-id="' + sr.id + '">' + ICONS.chevUp + '</button>' +
     '<button class="tool-btn mini" data-act="series-down" data-id="' + sr.id + '">' + ICONS.chevDown + '</button>' +
     '<button class="tool-btn mini" data-act="dup-series" data-id="' + sr.id + '">複製</button>' +
-    '<button class="tool-btn mini danger" data-act="del-series" data-id="' + sr.id + '">削除</button></div>';
+    '<button class="tool-btn mini quiet danger" data-act="del-series" data-id="' + sr.id + '">削除</button></div>';
   h += '<div class="set-grid">' +
     '<label>グラフ<select data-sfield="chart" data-sid="' + sr.id + '">' + optList(CHARTS, sr.chart) + '</select></label>' +
     '<label>単位<input type="text" data-sfield="unit" data-sid="' + sr.id + '" value="' + esc(sr.unit) + '"></label>' +
@@ -994,12 +1041,16 @@ function seriesEditHTML(dash, panel, sr) {
       '<input type="number" step="any" data-ptfield="value" data-ptid="' + pt.id + '" data-sid="' + sr.id + '" value="' + esc(pt.value) + '">' +
       '<button class="del" data-act="del-point" data-sid="' + sr.id + '" data-id="' + pt.id + '">' + ICONS.x + '</button></div>';
   }
-  return h + '</div></div>';
+  return h + '</div></div></div>';
 }
 function thrEditHTML(panel, thr) {
-  let h = '<div class="thr-item" data-thr="' + thr.id + '"><div class="trow trow-name">' +
+  const open = uiOpen.thr.has(thr.id);
+  let h = '<div class="thr-item' + (open ? ' open' : '') + '" data-thr="' + thr.id + '"><div class="trow trow-name">' +
     '<input type="text" data-tfield="name" data-tid="' + thr.id + '" value="' + esc(thr.name) + '">' +
-    '<button class="tool-btn mini danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
+    '<button class="tool-btn mini toggle-btn" data-act="toggle-thr" data-id="' + thr.id + '" aria-label="詳細を開閉">' + ICONS.chevDown + '</button></div>' +
+    '<div class="sum-line">' + esc(thrSummary(panel, thr)) + '</div>';
+  if (!open) return h + '</div>';
+  h += '<div class="thr-body">';
   h += '<div class="trow"><label>計算式</label>' +
     '<input type="text" class="formula-input" data-tfield="formula" data-tid="' + thr.id + '" value="' + esc(thr.formula || '') + '" placeholder="(m1 + m2) >= 100" autocomplete="off" spellcheck="false"></div>';
   const parsed = parseFormula(thr.formula || '', panelTagSet(panel));
@@ -1012,7 +1063,8 @@ function thrEditHTML(panel, thr) {
       '<input type="number" min="1" max="3650" data-tfield="days" data-tid="' + thr.id + '" value="' + esc(thr.days) + '"></div>';
   }
   if (tp !== 'none') h += '<div class="trow"><label>期間内の集計</label><select data-tfield="agg" data-tid="' + thr.id + '">' + optList(AGGS, thr.agg) + '</select></div>';
-  return h + '</div>';
+  h += '<div class="act-row"><button class="tool-btn mini quiet danger" data-act="del-thr" data-id="' + thr.id + '">削除</button></div>';
+  return h + '</div></div>';
 }
 
 /* ---------------- modal / sheet ---------------- */
@@ -1063,6 +1115,7 @@ function addSeriesModal(panel) {
     });
     ns.tag = nextTag(panel);
     panel.series.push(ns);
+    uiOpen.series.add(ns.id);
     save(); closeOverlays(); render();
   });
 }
@@ -1237,6 +1290,8 @@ document.addEventListener('click', e => {
     }
     case 'go-settings': view = 'settings'; editMode = false; sidebarOpen = false; render(); break;
     case 'toggle-edit': editMode = !editMode; render(); break;
+    case 'toggle-series': uiOpen.series.has(id) ? uiOpen.series.delete(id) : uiOpen.series.add(id); render(); break;
+    case 'toggle-thr': uiOpen.thr.has(id) ? uiOpen.thr.delete(id) : uiOpen.thr.add(id); render(); break;
     case 'toggle-range': rangeOpen = !rangeOpen; renderHeader(); break;
     case 'set-unit': dash.unit = el.dataset.v; save(); render(); break;
     case 'set-preset': dash.preset = el.dataset.v; dash.rangeStart = ''; dash.rangeEnd = ''; save(); render(); break;
@@ -1265,8 +1320,8 @@ document.addEventListener('click', e => {
     case 'dup-series': { const f = findSeries(id); if (f) { const c = JSON.parse(JSON.stringify(f.series)); c.id = uid(); c.tag = nextTag(f.panel); c.points = c.points.map(p => Object.assign({}, p, { id: uid() })); f.panel.series.splice(f.panel.series.findIndex(s => s.id === id) + 1, 0, c); save(); render(); } break; }
     case 'del-series': { const f = findSeries(id); if (f) confirmModal('メトリクス「' + f.series.name + '」を削除しますか？', '削除する', () => { f.panel.series = f.panel.series.filter(s => s.id !== id); save(); render(); }); break; }
     case 'del-point': { const f = findSeries(el.dataset.sid); if (f) { f.series.points = f.series.points.filter(p => p.id !== id); save(); checkNotifications(); render(); } break; }
-    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { f.panel.thresholds.push(newThreshold(f.panel)); save(); render(); } break; }
-    case 'del-thr': { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); save(); render(); break; }
+    case 'add-thr': { const f = findPanel(el.dataset.pid); if (f) { const t = newThreshold(f.panel); f.panel.thresholds.push(t); uiOpen.thr.add(t.id); save(); render(); } break; }
+    case 'del-thr': { const f = thrOwner(id); if (f) confirmModal('閾値「' + f.thr.name + '」を削除しますか？', '削除する', () => { for (const d of state.dashboards) for (const p of d.panels) p.thresholds = p.thresholds.filter(t => t.id !== id); save(); render(); }); break; }
     case 'install': if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; } else { installGuide(); } break;
     case 'theme': state.theme = el.dataset.v; save(); applyTheme(); render(); break;
     case 'reload': location.reload(); break;

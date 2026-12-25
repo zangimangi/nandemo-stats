@@ -2,11 +2,13 @@
   --bg:#17181f; --surface:#23242f; --surface2:#2c2e3c; --line:#3a3c4e;
   --text:#f1f2f6; --muted:#9a9db0; --accent:#ff7a30; --danger:#e03131;
   --header-bg:#1d1e28;
+  --inset:#1b1c26; --label:#c2c5d4;
 }
 [data-theme="light"]{
   --bg:#f4f4f7; --surface:#ffffff; --surface2:#eceef3; --line:#d5d7e0;
   --text:#1d1e28; --muted:#6b6e80; --accent:#f06414; --danger:#d6336c;
   --header-bg:#ffffff;
+  --inset:#f4f4f8; --label:#4c5064;
 }
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
 html,body{margin:0; padding:0;}
@@ -116,22 +118,30 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .summary .sv b{font-size:17px;}
 .summary .sk{color:var(--muted); font-size:13px; margin-right:4px;}
 .series-block{margin-top:10px;}
-.series-block[data-series]{border:1px solid var(--line); border-radius:12px; padding:12px; background:var(--surface);}
+.series-block[data-series]{border:none; border-radius:12px; padding:12px; background:var(--inset);}
 .series-name{font-weight:600; margin-bottom:2px;}
 
 /* ---------- edit mode ---------- */
 .name-input{font-size:17px; font-weight:600; flex:1; min-width:0;}
-.sec-label{font-size:13px; font-weight:600; color:var(--muted); margin:16px 0 2px;}
+.sec-label{font-size:13px; font-weight:600; color:var(--label); margin:16px 0 2px;}
+.sum-line{font-size:13px; color:var(--muted); margin-top:6px; line-height:1.55; overflow-wrap:anywhere;}
+.toggle-btn{flex:none;}
+.toggle-btn svg{transition:transform .2s;}
+.series-block.open .toggle-btn svg,.thr-item.open .toggle-btn svg{transform:rotate(180deg);}
+.tool-btn.quiet{border-color:transparent; background:transparent; color:var(--muted);}
+.tool-btn.quiet.danger{color:var(--muted);}
+.tool-btn.quiet.danger:active{color:var(--danger);}
+.series-body,.thr-body{margin-top:2px;}
 .row-label{font-size:13px; color:var(--muted); flex:none; white-space:nowrap;}
 .act-row{display:flex; justify-content:flex-end; gap:6px; margin-top:8px;}
 .tool-btn.mini{min-width:36px; min-height:36px; padding:2px 9px; font-size:13px; border-radius:7px;}
 .set-grid{display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:12px;}
-.set-grid label{color:var(--muted); font-size:13px; display:flex; flex-direction:column; gap:4px; min-width:0;}
+.set-grid label{color:var(--label); font-size:13px; display:flex; flex-direction:column; gap:4px; min-width:0;}
 .set-grid select,.set-grid input[type="text"],.set-grid input[type="number"]{width:100%; min-width:0;}
 .set-grid select,.set-grid input{padding-left:6px; padding-right:6px;}
 .set-grid .checkline{grid-column:1 / -1; flex-direction:row; align-items:center; gap:8px; font-size:14px; color:var(--text); min-height:32px;}
 .checkline input{width:20px; height:20px; min-height:0; flex:none;}
-.rows-head{display:flex; align-items:baseline; justify-content:space-between; margin-top:14px; font-size:13px; font-weight:600; color:var(--muted);}
+.rows-head{display:flex; align-items:baseline; justify-content:space-between; margin-top:14px; font-size:13px; font-weight:600; color:var(--label);}
 .rows-head .cnt{font-weight:400;}
 .rows-box{max-height:252px; overflow-y:auto; margin-top:6px; border-top:1px solid var(--line);}
 .drow{display:flex; gap:6px; align-items:center; padding:5px 0; border-bottom:1px solid var(--line);}
@@ -159,10 +169,10 @@ input:focus,select:focus{outline:2px solid var(--accent); outline-offset:-1px;}
 .switch .tr::after{content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; transition:left .2s;}
 .switch input:checked + .tr{background:var(--accent); border-color:var(--accent);}
 .switch input:checked + .tr::after{left:25px;}
-.thr-item{border:1px solid var(--line); border-radius:12px; padding:12px; margin-top:10px;}
+.thr-item{border:none; border-radius:12px; padding:12px; margin-top:10px; background:var(--inset);}
 .thr-item .trow{display:flex; gap:8px; align-items:center; margin-top:8px;}
 .thr-item .trow:first-child{margin-top:0;}
-.thr-item .trow > label{flex:0 0 76px; color:var(--muted); font-size:13px; white-space:nowrap;}
+.thr-item .trow > label{flex:0 0 76px; color:var(--label); font-size:13px; white-space:nowrap;}
 .thr-item .trow input,.thr-item .trow select{flex:1; min-width:0;}
 .thr-item .trow-name input{flex:1; min-width:0; font-weight:600;}
 .thr-item .trow input[type="number"]{flex:0 1 90px;}
