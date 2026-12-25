@@ -837,7 +837,7 @@ function renderHeader() {
       '<button class="chip' + (dash.preset === 'all' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="all">全期間</button>' +
       '<button class="chip' + (dash.preset === '7' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="7">直近7日</button>' +
       '<button class="chip' + (dash.preset === '30' && !dash.rangeStart && !dash.rangeEnd ? ' on' : '') + '" data-act="set-preset" data-v="30">直近30日</button></div>' +
-      '<div class="row range-row"><label>開始</label><input type="datetime-local" id="range-start" value="' + esc(dash.rangeStart || '') + '"></div>' +
+      '<div class="row range-row"><label>開始</label><input type="datetime-local" id="range-start" value="' + esc(dash.rangeStart || '') + '"><span class="range-spacer" aria-hidden="true"></span></div>' +
       '<div class="row range-row"><label>終了</label><input type="datetime-local" id="range-end" value="' + esc(dash.rangeEnd || '') + '">' +
       '<button class="chip clear-chip" data-act="clear-range">解除</button></div>' +
       '</div></div></div>';
